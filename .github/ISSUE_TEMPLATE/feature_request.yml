@@ -1,0 +1,28 @@
+name: Idea
+description: Suggest an improvement, a new example or a missing chapter
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What would you like to do that you cannot do now?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What do you suggest?
+      description: A sketch or a picture helps. Only share pictures that are yours, or link to the original.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Have you tried another way?
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Would you like to make it?
+      description: It is fine if not.
+      options:
+        - label: I would like to work on this myself

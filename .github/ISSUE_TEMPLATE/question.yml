@@ -1,0 +1,25 @@
+name: Question
+description: You are stuck, or something in the guide is not clear
+labels: ["question"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        No question is too small. If the guide did not answer it, that is usually the guide's fault.
+  - type: textarea
+    id: question
+    attributes:
+      label: What would you like to know?
+    validations:
+      required: true
+  - type: textarea
+    id: tried
+    attributes:
+      label: What have you read or tried so far?
+      description: A chapter number is enough.
+  - type: input
+    id: system
+    attributes:
+      label: Your computer and Blender version
+      description: Only if it matters for the question.
+      placeholder: Windows 11 with WSL, Blender 5.3.1

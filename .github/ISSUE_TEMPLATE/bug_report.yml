@@ -1,0 +1,67 @@
+name: Bug report
+description: A script fails, a picture looks wrong, or the guide is mistaken
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for telling us. [Chapter 14](https://github.com/Prithvi-Web/cinematic-city-blender/blob/main/docs/14-mistakes.md) may already have the fix.
+
+        A scene that opens in plain grey is normal. [Here is how to get colour](https://github.com/Prithvi-Web/cinematic-city-blender#it-opens-grey-that-is-normal).
+  - type: dropdown
+    id: part
+    attributes:
+      label: Which part is it?
+      options:
+        - The guide or the README
+        - Installing the tools (Chapter 0)
+        - The starter project (new_shot.sh)
+        - Building the city (source)
+        - The downloaded Blender scene
+        - Camera matching
+        - Rendering, haze, grade or encoding
+        - The Claude Code skill
+        - The harbour or village example
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: If it is something you can see, drag a picture in here.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we make it happen too?
+      description: The commands or clicks, in order.
+      placeholder: |
+        1. cd source
+        2. ./assemble.sh cinematic_city.blend
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: What did the terminal say?
+      description: Paste the text, not a photo. Remove anything private first, such as your name in a folder path.
+      render: text
+  - type: input
+    id: system
+    attributes:
+      label: Your computer
+      description: Operating system, graphics card and memory.
+      placeholder: macOS 26, Apple M5, 16 GB
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: Blender, and Python if you used the scripts.
+      placeholder: Blender 5.3.1, Python 3.13
+    validations:
+      required: true

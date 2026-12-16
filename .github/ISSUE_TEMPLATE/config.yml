@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Something broke? Look here first
+    url: https://github.com/Prithvi-Web/cinematic-city-blender/blob/main/docs/14-mistakes.md
+    about: Chapter 14 lists every mistake we made, with the symptom, the cause and the fix.
+  - name: Security problem
+    url: https://github.com/Prithvi-Web/cinematic-city-blender/security/policy
+    about: Please report it privately. This page says how.

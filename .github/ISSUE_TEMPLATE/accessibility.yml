@@ -1,0 +1,32 @@
+name: Accessibility barrier
+description: Something here is hard or impossible to use with your needs or your tools
+labels: ["accessibility"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you. We treat a barrier as a bug. The ones we already know about are in [ACCESSIBILITY.md](https://github.com/Prithvi-Web/cinematic-city-blender/blob/main/ACCESSIBILITY.md).
+
+        This form is public. You never have to explain a disability or share anything medical.
+  - type: input
+    id: where
+    attributes:
+      label: Where is it?
+      description: A link, a chapter or the name of a script.
+    validations:
+      required: true
+  - type: textarea
+    id: barrier
+    attributes:
+      label: What did you try to do, and what got in the way?
+    validations:
+      required: true
+  - type: input
+    id: tools
+    attributes:
+      label: Which tools do you use?
+      description: If you want to say. Screen reader, magnifier, voice control, keyboard only, browser and so on.
+  - type: textarea
+    id: better
+    attributes:
+      label: What would work better for you?
