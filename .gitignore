@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+.DS_Store
+*.blend
+*.blend1
+source/textures/*.png
+!source/textures/r2_billboard.png
+source/out/
+source/render/
+source/fx/cache/
+source/delivery/
+source/refs/
+*.npz
+!source/pipeline/cams.npz
