@@ -9,7 +9,9 @@
  */
 import {
   BoxGeometry, BufferAttribute, BufferGeometry, Color, InstancedMesh, MathUtils, Mesh,
-  LinearSRGBColorSpace, MeshStandardMaterial, Object3D, Scene,
+  ClampToEdgeWrapping, DataTexture, LinearSRGBColorSpace, LinearMipmapLinearFilter,
+  MeshStandardMaterial, NearestFilter, Object3D, RepeatWrapping, RGBAFormat, Scene, SRGBColorSpace,
+  UnsignedByteType,
 } from 'three/webgpu';
 import { surfaceAt, terrainHeight, type City } from '../core/world.ts';
 
@@ -32,6 +34,7 @@ const SOURCED_LINEAR_TINT: Record<string, readonly number[]> = {
 };
 
 import { ASPHALT, BRICK_ROUGHNESS, facadeColour } from '../core/manhattan.ts';
+import { FLOOR_HEIGHT_M, MIN_HEIGHT_FOR_WINDOWS, litFloors, windowStrip } from './windows.ts';
 
 export interface NeonAnchor { x: number; z: number; r: number; g: number; b: number }
 
@@ -122,23 +125,51 @@ export function buildCityView(city: City, scene: Scene): CityView {
   // instanced blocks were the same flat blue-grey; a brick ramp has five stops precisely so that a
   // street is not one colour. These are LINEAR scene-referred values, so they go in with
   // LinearSRGBColorSpace — converting them as if they were sRGB would brighten every facade.
+  //
+  // There used to be a SECOND write of this colour further down the function (a district tint painted
+  // over the top) which silently erased all of it, and the guard test stayed green because it only
+  // asked whether a facade colour was set somewhere. The district cast now rides on the masonry in
+  // the single place the shell colour is decided.
+  const facade = new Color();
   for (let i = 0; i < b.length; i++) {
+    const p = b[i];
     const v = ((i * 2654435761) % 1000) / 1000;
-    const [r, g, bl] = facadeColour(b[i].kind ?? '', v);
-    shell.setColorAt(i, new Color().setRGB(r, g, bl, LinearSRGBColorSpace));
+    const [r, g, bl] = facadeColour(p.kind ?? '', v);
+    facade.setRGB(r, g, bl, LinearSRGBColorSpace);
+    facade.r *= 0.78 + p.r * 0.22; facade.g *= 0.78 + p.g * 0.22; facade.b *= 0.8 + p.b * 0.22;
+    shell.setColorAt(i, facade);
   }
   if (shell.instanceColor) shell.instanceColor.needsUpdate = true;
   shell.castShadow = true;
   shell.receiveShadow = true;
 
-  // A lit cornice near the roof reads as a storey of windows at night, which is what makes a
-  // silhouette a building rather than a dark prism.
-  const bands: number[] = [];
-  for (let i = 0; i < b.length; i++) if (b[i].h > 22 && b[i].h < 190) bands.push(i);
+  // Lit floors, not one glowing cornice. `backdrop.py` lights 2.2% of its windows because the film
+  // is a daytime shot; at midnight the honest number is much higher, and one rim per building reads
+  // as a halo rather than as occupancy. Bands sit on a real floor pitch and are capped per building,
+  // which is what keeps this in the thousands of instances instead of ~45,000.
+  const bands: Array<{ bi: number; y: number; crown: boolean }> = [];
+  for (let i = 0; i < b.length; i++) {
+    if (b[i].h < MIN_HEIGHT_FOR_WINDOWS) continue;
+    const floors = litFloors(b[i].h, 0, { seed: i * 977 + 7 });
+    floors.forEach((y, k) => bands.push({ bi: i, y, crown: k === floors.length - 1 }));
+  }
+
+  const strip = windowStrip();
+  const stripTex = new DataTexture(strip.data, strip.width, strip.height, RGBAFormat, UnsignedByteType);
+  stripTex.colorSpace = SRGBColorSpace;      // authored image values, decoded like any emissive map
+  stripTex.wrapS = RepeatWrapping;
+  stripTex.wrapT = ClampToEdgeWrapping;
+  stripTex.repeat.set(3, 1);                 // ~72 panes across a face
+  stripTex.magFilter = NearestFilter;        // crisp panes, not a smear
+  stripTex.minFilter = LinearMipmapLinearFilter;
+  stripTex.generateMipmaps = true;
+  stripTex.needsUpdate = true;
 
   const band = new InstancedMesh(
     boxGeo,
-    new MeshStandardMaterial({ color: 0x03040a, emissive: new Color(1, 1, 1), emissiveIntensity: 5.5 }),
+    new MeshStandardMaterial({
+      color: 0x03040a, emissive: new Color(1, 1, 1), emissiveMap: stripTex, emissiveIntensity: 9,
+    }),
     Math.max(1, bands.length),
   );
   band.name = 'city.neon';
@@ -155,17 +186,19 @@ export function buildCityView(city: City, scene: Scene): CityView {
     _o.scale.set(p.hx * 2, p.h, p.hz * 2);
     _o.updateMatrix();
     _o.matrix.toArray(shellBase, i * 16);
-    // a faint district tint so the blocks nearest you differ by district as well as by height
-    shell.setColorAt(i, new Color(0.46 + p.r * 0.2, 0.46 + p.g * 0.2, 0.5 + p.b * 0.2));
   }
-  bands.forEach((bi, j) => {
-    const p = b[bi];
-    _o.position.set(p.x, p.h - Math.min(6, p.h * 0.12), p.z);
+  bands.forEach((entry, j) => {
+    const p = b[entry.bi];
+    _o.position.set(p.x, entry.y, p.z);
     _o.rotation.set(0, p.yaw, 0);
-    _o.scale.set(p.hx * 2.06, Math.max(1.2, Math.min(3.4, p.h * 0.09)), p.hz * 2.06);
+    // 0.7 m proud of the facade and two thirds of a floor tall: flush with the wall it z-fights, and
+    // a full-height band is a lit box rather than a storey of windows.
+    _o.scale.set(p.hx * 2 + 0.7, FLOOR_HEIGHT_M * 0.66, p.hz * 2 + 0.7);
     _o.updateMatrix();
     _o.matrix.toArray(bandBase, j * 16);
-    anchors.push({ x: p.x, z: p.z, r: p.r, g: p.g, b: p.b });
+    // Only the top band seeds a pooled light: every lit floor would put thousands of anchors in the
+    // nearest-sign search and pull the street pools onto windows instead of signage.
+    if (entry.crown) anchors.push({ x: p.x, z: p.z, r: p.r, g: p.g, b: p.b });
   });
 
   if (shell.instanceColor) shell.instanceColor.needsUpdate = true;
@@ -198,7 +231,7 @@ export function buildCityView(city: City, scene: Scene): CityView {
     for (let j = 0; j < bands.length; j++) {
       // a floating cornice with no block under it is worse than no cornice: bands follow their
       // own building's visibility, not the band index range
-      if (!visible[bands[j]]) continue;
+      if (!visible[bands[j].bi]) continue;
       write(bandArr, bandBase, j, bn++);
     }
     band.count = bn;
@@ -217,6 +250,7 @@ export function buildCityView(city: City, scene: Scene): CityView {
       scene.remove(group);
       shell.dispose();
       band.dispose();
+      stripTex.dispose();
       boxGeo.dispose();
     },
   };

@@ -636,3 +636,47 @@ opposite and mixing them would brighten every facade.
 
 With the real circuit as the keep-out: 2,294 boxes in 51 ms, 188 of them above 100 m, **zero buildings
 touching the track**. Suite: **332**.
+
+---
+
+## Lit windows, and a feature that had been silently dead
+
+`game/src/render/windows.ts` + the band rewrite in `cityView.ts`.
+
+**The city had one glowing rim per building.** `source/assets/backdrop.py` lights 2.2 % of its
+windows (`P_LIT = .022`) — correct for the film, which is a daytime shot at sun elevation 27°, and
+wrong for a game set at midnight. Buildings now get up to five **lit floors** placed on a real floor
+pitch (3.7 m, real-world; the brief models per-floor window units but never states the height) and
+capped per building, which keeps the field at 6,008 instances instead of the ~45,000 that lighting
+every storey would need. Each band is 0.7 m proud of the facade and two thirds of a floor tall —
+flush it z-fights, full height and it reads as a lit box rather than a storey of windows. The band
+carries a procedurally generated **window strip** as its emissive map, so a band reads as a row of
+panes with mullions and a sill instead of one bright stripe.
+
+**The bug that mattered first:** the previous commit wired per-building masonry into the shell — and
+a *second* `setColorAt` lower in the same function was painting a district tint over every one of
+them. The feature was completely dead, and my guard test stayed green because it asked "is a facade
+colour set anywhere?" instead of "is the shell coloured in exactly one place?". The two writes are
+merged into one now (masonry × a faint district cast), and the test asserts
+`shell.setColorAt(` appears **once**. This is the same failure as the rival pass-side decision: a
+feature is not shipped until something observes its effect.
+
+Two more defects the tests caught in code I had just written:
+
+- **The PRNG was badly distributed for the inputs actually used.** An LCG fed `c * 7 + seed` for
+  c = 0..23 lit only **4 cells of 24 when asked for 34 %** — the strip would have come out patchy and
+  the occupancy simply wrong. Replaced with murmur3's finalizer, which lands within a couple of
+  percent of the requested fraction across seeds and cell counts.
+- `litFloors` would happily light a 10 m shed with five storeys. The minimum-height rule now lives in
+  the function itself, not only in its caller, so it cannot hand nonsense to the next caller.
+
+The lit-fraction test is also honest about statistics now: 24 samples have a standard deviation of
+about 0.1, so a tolerance that is fair for a large sample fails on luck alone. It aggregates 480
+cells across five seeds instead.
+
+Costs, measured: 2,294 building instances, 1,371 of them with lit floors, **6,008 band instances**,
+one InstancedMesh, culled with their own building (`visible[bands[j].bi]`, so no floating band with
+its block culled). Only each building's **crown** band seeds a pooled light — every floor would put
+thousands of anchors into the nearest-sign search and pull the street pools onto windows instead of
+signage. The cull itself was already throttled to 4 Hz, so the extra bands cost ~1.5 MB/s of buffer
+upload, not per-frame. Suite: **345**.

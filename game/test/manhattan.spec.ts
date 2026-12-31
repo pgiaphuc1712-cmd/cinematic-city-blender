@@ -132,8 +132,11 @@ describe('facades are keyed to the archetype', () => {
 
   it('is what the renderer actually paints', () => {
     const view = repo('../src/render/cityView.ts');
-    expect(view).toMatch(/facadeColour\(b\[i\]\.kind/);
+    expect(view).toMatch(/facadeColour\(p\.kind/);
     expect(view).toMatch(/setRGB\(r, g, bl, LinearSRGBColorSpace\)/);
+    // written once: a second shell colour lower down silently erased the masonry and the test above
+    // stayed green, because "a facade colour is set somewhere" is not the property that matters
+    expect((view.match(/shell\.setColorAt\(/g) ?? []).length).toBe(1);
     expect(view).toMatch(/roughness: BRICK_ROUGHNESS/);
     expect(view).toMatch(/road: ASPHALT\.ramp\[1\]\.rgb/);
     expect(view).not.toMatch(/road: 0x2b303c/);
