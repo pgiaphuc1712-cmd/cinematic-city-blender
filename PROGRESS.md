@@ -269,3 +269,26 @@ the drawn front wheels agree with the direction of travel.
 gearing, top speed. A mirrored wheel changes none of them. There are now five directional tests
 (one per car in the roster, plus mesh-vs-travelled heading and a chase-camera-behind-the-car
 check), and I confirmed they fail when the fix is reverted.
+
+### Engine audio is in (Phase 2's last line item)
+
+`game/src/game/audio.ts`. The voice table is the prototype's own `cS` spec (pulses per revolution,
+fundamental band in Hz, sub level, mechanical-noise level, filter resonance) — recovered, not
+invented — driving three detuned oscillators + a sub-octave into a tanh soft-clip and a resonant
+lowpass, plus wind / tyre / dirt noise beds and impact, shift and landing one-shots taken from the
+physics event queue.
+
+Two things worth knowing:
+
+- **The harmonic stacks are ESTIMATE.** The prototype's `h` arrays were not in the extracted
+  script block, so partial amplitudes are derived from cylinder count and labelled as such in the
+  source. The `n`/`lo`/`hi`/`sub`/`ns`/`q` values are sourced and asserted test-for-test.
+- **The pitch map was wrong in a way the tests found.** Anchoring the map to the rpm implied by
+  the authored band floor (`60·lo/n`) puts the i4's floor at 1 740 rpm — above a real idle — so an
+  idling four would have sat on its floor for the first thousand revs. The map is anchored to a
+  real idle instead, which uses the whole authored band across the real rev range.
+
+**Cannot be verified here:** there is no audio device in this sandbox, so nothing has been
+*listened to*. 21 tests cover the parameter layer (levels, monotonicity, NaN guards, the sourced
+table); the graph itself needs your ears. Audio arms on the first key press or click — browsers
+require a gesture — and the game is fully playable if it never arrives.

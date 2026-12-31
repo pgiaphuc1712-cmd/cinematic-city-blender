@@ -26,6 +26,7 @@ import { WEATHER, type WeatherId } from './game/weather.ts';
 import { createWeatherFx, createNeonLightPool, type NeonAnchor } from './render/weatherFx.ts';
 import { createHud } from './ui/hud.ts';
 import { createDiag } from './ui/diag.ts';
+import { createCarAudio } from './game/audio.ts';
 import { idleInput } from './core/types.ts';
 import './style.css';
 
@@ -126,7 +127,15 @@ async function boot() {
   const input = createInput();
   const camRig = createCameraRig();
   const hud = createHud();
-  hud.setTier(tier);          // the select must show what is actually running
+  hud.setTier(tier);
+
+  // Audio cannot start until the browser has had a user gesture, so it is armed on the first
+  // key or click rather than at boot — and the game stays fully playable if it never arrives.
+  const audio = createCarAudio(spec);
+  const startAudio = () => { void audio.resume(); };
+  window.addEventListener('keydown', startAudio);
+  window.addEventListener('pointerdown', startAudio);
+  hud.onAudio((on) => audio.enabled(on));          // the select must show what is actually running
 
   const app: App = {
     renderer, scene, camera, track, car, sim, input, camRig, hud,
@@ -187,6 +196,9 @@ async function boot() {
     // ── fixed-step physics, decoupled from the render rate ──────────────────────────
     app.clock.acc += dt;
     let steps = 0;
+    let loudestImpact = 0;
+    let loudestLanding = 0;
+    let shiftDir: 0 | 1 | -1 = 0;
     const maxSteps = 12;                     // never let a stall cascade into a spiral
     while (app.clock.acc >= FIXED_DT && steps < maxSteps) {
       sim.step(inp, FIXED_DT, {
@@ -195,10 +207,21 @@ async function boot() {
         wetness: WEATHER[app.weather].wetness,
         wind: WEATHER[app.weather].wind,
       });
+      const ev = sim.events;
+      if (Math.abs(ev.impact) > loudestImpact) loudestImpact = Math.abs(ev.impact);
+      if (ev.shifted) shiftDir = ev.shifted;
+      if (ev.landed > loudestLanding) loudestLanding = ev.landed;
       app.clock.acc -= FIXED_DT;
       steps++;
     }
     if (steps === maxSteps) app.clock.acc = 0;
+
+    // One-shots are reported per STEP and several steps can run inside one frame, so they are
+    // accumulated inside the loop above — reading sim.events afterwards would only ever see
+    // whichever step happened to run last, and a crash in an earlier step would be silent.
+    if (loudestImpact > 0.05) audio.impact(Math.min(1, loudestImpact / 5));
+    if (shiftDir) audio.shift(shiftDir);
+    if (loudestLanding > 0.2) audio.land(Math.min(1, loudestLanding / 2.5));
 
     const s = sim.s;
 
@@ -228,6 +251,16 @@ async function boot() {
     const w = WEATHER[app.weather];
     // Fog goes through the renderer: it multiplies this density by the Volumetric Fog row, so
     // writing scene.fog directly would have made that settings row do nothing.
+    audio.update({
+      rpm: s.rpm, redline: spec.power.rpmRedline,
+      throttle: inp.throttle, brake: inp.brake,
+      slipAbs: Math.max(Math.abs(s.slipF), Math.abs(s.slipR)),
+      grip: s.surface.grip, speed: s.speed,
+      gripless: s.surface.kind !== 'road' && s.surface.kind !== 'kerb' && s.surface.kind !== 'pave',
+      timeCut: s.timeCut, nitrous: inp.boost && s.nitrous > 0 ? 1 : 0,
+      wet: Math.max(w.wetness, s.wetness),
+    });
+
     renderer.setFogDensity(w.fogDensity);
     renderer.setFogColor(
       ((Math.round(w.fog[0] * 255) << 16) | (Math.round(w.fog[1] * 255) << 8) | Math.round(w.fog[2] * 255)) >>> 0,

@@ -35,6 +35,7 @@ export interface Hud {
   syncSettings(preset: QualityPreset): void;
   /** Fires with a full mutated preset whenever the player touches any graphics row. */
   onSettings(cb: (p: QualityPreset) => void): void;
+  onAudio(cb: (on: boolean) => void): void;
   setDev(on: boolean): void;
   toast(msg: string, ms?: number): void;
 }
@@ -94,6 +95,7 @@ export function createHud(root = document.body): Hud {
     <label>Weather <select id="sel-weather">${WEATHER_IDS.map((w) => `<option value="${w}">${WEATHER[w].label}</option>`).join('')}</select></label>
     <label>Graphics <select id="sel-q">${TIERS.map((q) => `<option value="${q}">${q}</option>`).join('')}</select></label>
     <label>Time of day <input id="rng-tod" type="range" min="0" max="1" step="0.01" value="0.82"></label>
+    <label class="chk"><input id="chk-audio" type="checkbox" checked> audio</label>
     <label class="chk"><input id="chk-dev" type="checkbox"> dev overlay</label>
     <div class="sec">Graphics detail</div>
     <div id="gfx-rows" class="gfx-rows"></div>
@@ -224,6 +226,7 @@ export function createHud(root = document.body): Hud {
       apply();
     },
     onSelectCar(cb) { q<HTMLSelectElement>('sel-car').addEventListener('change', (e) => cb((e.target as HTMLSelectElement).value)); },
+    onAudio(cb) { q<HTMLInputElement>('chk-audio').addEventListener('change', (e) => cb((e.target as HTMLInputElement).checked)); },
     setTier(t) { q<HTMLSelectElement>('sel-q').value = t; },
     onQuality(cb) { q<HTMLSelectElement>('sel-q').addEventListener('change', (e) => cb((e.target as HTMLSelectElement).value as (typeof TIERS)[number])); },
     onTimeOfDay(cb) { q<HTMLInputElement>('rng-tod').addEventListener('input', (e) => cb(Number((e.target as HTMLInputElement).value))); },

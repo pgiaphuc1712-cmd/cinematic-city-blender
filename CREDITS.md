@@ -158,3 +158,21 @@ C-05 II, Strata X-03 II Dune 07, Forma P-16 II, Regalia L-08, Tidewater 63, Tama
 Every runtime dependency's full licence text, version pin, and the specific files touched;
 any generated music's provenance; the final font set with OFL notices; and a rebuild report
 confirming `LICENSE` files ship alongside the bundle.
+
+## Engine audio — procedural, not recorded
+
+Every engine voice in Midnight Circuit is **synthesised at runtime** (Web Audio oscillators,
+waveshaper soft-clip, resonant lowpass, noise beds). Your archive contains no car audio and there
+is no licensed source for the sounds of eleven fictional engines, so nothing here is a recording
+and nothing here imitates a specific real car's exhaust note.
+
+The synthesis is *modelled on real engine geometry*: firing pulses per revolution equal
+cylinders ÷ 2 for a four-stroke (V8 → 4, I4 → 2, V12 → 6, V6/f6 → 3; the EV is a single whine
+partial, not a firing pulse). The voice parameters — pulse count, fundamental band, sub-oscillator
+level, mechanical-noise level and filter resonance — are taken from the `cS` table in
+`nine-districts.html`, which is your own prototype's audio spec. The harmonic amplitude stacks are
+derived from cylinder count and are labelled ESTIMATE in `game/src/game/audio.ts`.
+
+**Approximation, stated plainly:** the pitch is mapped across the authored band by rev fraction
+rather than by literal firing frequency at the top of the tacho, which is standard practice for
+real-time engine synthesis and keeps a V8 sounding like a V8 at 8 000 rpm.
