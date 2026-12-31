@@ -123,3 +123,75 @@ task, for a new session or for me right after approval:
 (plus the `.gitignore` additions). Working data on disk, uncommitted by design:
 `google_drive/` (19 originals), `car_extract/` (17 archives + 16 source zips unpacked),
 `car_spec/` (extracted text, `nd/game.js`, `nd/assets/` with 9 model blobs + 9 MP3s).
+
+---
+
+# Phase 2 (in progress) — the game is running
+
+`game/` is a fresh TypeScript + Vite build (not a port of the prototype HTML). It boots end to
+end: `npm run dev` → the WebGPU night renderer, the greybox circuit, and the first car driving.
+
+**Verified here:** `tsc --noEmit` clean · **119 tests passing** across 8 files · `vite build`
+succeeds · the dev server serves every module to the preview host. **Not verified here:** the
+actual GPU pipeline — this sandbox has no GPU and no WebGPU device, so items 6 and 7 above still
+stand. Frame rate, bloom/SSR/motion-blur output and shadow quality can only be judged by you on
+your machine.
+
+## What exists
+
+| Module | What it does | Tests |
+|---|---|---|
+| `core/specTable.ts` · `core/cars.ts` | all 11 cars, every field tagged SOURCED vs ESTIMATE | 21 |
+| `core/physics.ts` | fixed-step vehicle sim: 4 tyres, friction circle, gearbox, pitch/roll, nitrous, Time Cut | 37 |
+| `core/track.ts` | resampled circuit, walls, kerbs, barriers, gantry | 10 |
+| `render/renderer.ts` | WebGPU `RenderPipeline`: MRT, velocity motion blur, SSR, selective bloom, filmic + grade | typechecked |
+| `render/quality.ts` | 6 tiers + 19 settings rows, sanitiser | 16 |
+| `render/carModel.ts` | GLB load, wheel discovery by name, axle pivots, steer/spin | typechecked |
+| `render/weatherFx.ts` | precipitation + tyre spray, pooled neon lights | 11 |
+| `game/input.ts` | keyboard + rebinding + gamepad (analogue triggers) | 19 |
+| `game/camera.ts` | 5 camera views, speed-reactive framing, Time Cut behaviour | 5 |
+| `game/weather.ts` | 8 weather states driving grip, fog, sky, audio and particles | (in 16) |
+| `ui/hud.ts` | DOM HUD + full settings screen | — |
+
+## Corrections made to the plan, and why
+
+These are the places where the honest answer differed from what the brief implied. Each one is
+also enforced by a test, so it cannot quietly drift back.
+
+1. **"Path tracing" is not in this build.** The settings row is now **"Stochastic Reflections"**,
+   because what the code actually does is switch screen-space reflections from a blurred mirror
+   trace to stochastic GGX sampling. Calling that path tracing in the UI would have been a lie.
+   Photo Mode currently means 1.5× supersampling plus maximum settings, not global illumination.
+2. **Volumetric fog is an approximation, and the row says so.** It is a depth-tested distance
+   haze plus Three's analytic exponential fog — not a ray-marched volume. The row shows a `≈`
+   marker and the note in the tooltip; `SETTING_ROWS` carries `native: false` for exactly the
+   rows that are not native.
+3. **MSAA is a startup setting.** The WebGPU backend supports only 4 samples and the count is
+   fixed when the render target is created, so the row states that changes apply on reload.
+4. **Every settings row must be read by code.** One test greps the renderer and `main.ts` for
+   each row's field. It found two rows — *Weather Particles* and *Dynamic Lights* — that nothing
+   consumed, so those two features were built rather than the test being relaxed. It also found a
+   row whose control type contradicted the field type (a slider on a boolean).
+5. **Two real bugs the tests caught**, both invisible in code review: the spray system's spawn
+   condition required particles to already exist, so spray could never appear at all; and the
+   neon light pool ranked signs by `distance² − ahead × 26`, mixing square-metres with metres,
+   so it lit a sign 10 m ahead instead of one 6 m to the side.
+6. **`Material.anisotropy` is not texture filtering.** The renderer was setting the anisotropic
+   BRDF lobe where it meant to set `texture.anisotropy`; that would have changed shading instead
+   of sharpening the road. Filtering is now applied at load time from the preset.
+7. **Time Cut's camera lag went the wrong way first.** `lag` is a follow *rate*, so raising it
+   made the camera snappier — the opposite of a slow cinematic sweep. It is now reduced, and the
+   test asserts each intent separately (closer, narrower FOV, slower sweep) instead of one
+   muddled distance number.
+8. **Top speed comes from the power ceiling, not drag.** The prototype compares its ceiling in
+   km/h against velocities in m/s; this build works in m/s throughout and derives per-car drag.
+
+## Still open before "done"
+
+- **Browser verification of the render pipeline** — bloom, SSR, motion blur, shadows, and the
+  60 fps @ 1080p High target. Needs your machine.
+- **The city.** Today the world is a greybox circuit with neon pylons. `nine_districts_cars.raw.js`
+  holds the authored block grid; the world builder is Phase 2's remaining work.
+- **Audio.** Specified in `RESEARCH.md` §5, none of it implemented yet.
+- **16 `.blend` files unopened** (no Blender in this sandbox) and 17 archives still contain no
+  mass/power/torque figures, so those remain our labelled estimates.

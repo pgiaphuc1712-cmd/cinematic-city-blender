@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Midnight Circuit — Phase 2 greybox</title>
+<meta name="description" content="Open-world arcade racer built on the user's own eleven car designs. Three.js WebGPU. Night, neon, wet asphalt." />
+<link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+<canvas id="stage"></canvas>
+
+<div id="boot">
+  <div class="boot-inner">
+    <h1>MIDNIGHT&nbsp;CIRCUIT</h1>
+    <p class="sub">Eleven original cars · night city · wet asphalt</p>
+    <p id="status">Starting renderer…</p>
+    <p class="req">Requires WebGPU (Chrome/Edge/Safari 26+). Three.js falls back to WebGL2
+      automatically — the look is close but SSR and MRT bloom are reduced.</p>
+  </div>
+</div>
+
+<noscript><p style="color:#fff;padding:2rem">Midnight Circuit needs JavaScript.</p></noscript>
+<div id="vignette"></div>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

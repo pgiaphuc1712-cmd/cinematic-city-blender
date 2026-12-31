@@ -1,0 +1,143 @@
+/* MIDNIGHT CIRCUIT — HUD + shell.
+   Design rule (RESEARCH.md §2): HUD discipline is subtraction. The default readout is speed,
+   gear, nitrous and Time Cut. Anything that is not helping you drive right now is dimmer or gone. */
+
+:root {
+  --ink: #e9eefb;
+  --dim: #7f8ba6;
+  --neon: #17b8ff;
+  --hot: #ff2f6d;
+  --acid: #b6ff2f;
+  --amber: #ffb020;
+  --panel: rgba(8, 12, 20, 0.52);
+  --line: rgba(120, 170, 255, 0.18);
+  --font: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0; height: 100%; overflow: hidden; background: #03050a;
+  color: var(--ink); font-family: var(--font);
+  -webkit-font-smoothing: antialiased; user-select: none;
+}
+
+#stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+
+/* soft edge darkening independent of the shader grade, so the UI reads on a bright frame */
+#vignette {
+  position: fixed; inset: 0; pointer-events: none; z-index: 2;
+  background: radial-gradient(120% 90% at 50% 45%, transparent 55%, rgba(0,0,0,.42) 100%);
+}
+
+/* ── boot ─────────────────────────────────────────────────────────────── */
+#boot {
+  position: fixed; inset: 0; z-index: 30; display: grid; place-items: center;
+  background: radial-gradient(80% 60% at 50% 40%, #0a1224 0%, #03050a 70%);
+  transition: opacity .5s ease; text-align: center;
+}
+#boot.gone { opacity: 0; pointer-events: none; }
+.boot-inner h1 {
+  font-size: clamp(1.9rem, 7vw, 4.6rem); letter-spacing: .16em; margin: 0 0 .4rem;
+  font-weight: 800;
+  background: linear-gradient(90deg, var(--neon), #a15cff 55%, var(--hot));
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+.boot-inner .sub { color: var(--dim); letter-spacing: .28em; text-transform: uppercase; font-size: .72rem; margin: 0 0 1.6rem; }
+#status { color: var(--neon); font-size: .9rem; min-height: 1.4em; letter-spacing: .04em; }
+.boot-inner .req { color: #56607a; font-size: .72rem; max-width: 46ch; margin: 1.4rem auto 0; line-height: 1.5; }
+
+/* ── speed cluster (bottom right) ─────────────────────────────────────── */
+.cluster {
+  position: fixed; right: clamp(12px, 2.2vw, 34px); bottom: clamp(12px, 2.2vh, 30px);
+  z-index: 5; width: min(38vw, 340px); padding: 14px 16px 12px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
+  backdrop-filter: blur(9px) saturate(1.2);
+}
+.cluster .row { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; }
+.speed { display: flex; align-items: baseline; gap: 7px; transition: transform .18s ease; transform-origin: left bottom; }
+.speed span {
+  font-size: clamp(2.6rem, 6.6vw, 4.4rem); font-weight: 800; line-height: .86;
+  font-variant-numeric: tabular-nums; letter-spacing: -.02em;
+  text-shadow: 0 0 26px rgba(23,184,255,.45);
+}
+.speed i { font-style: normal; font-size: .7rem; letter-spacing: .18em; color: var(--dim); }
+.gear {
+  font-size: 1.7rem; font-weight: 700; color: var(--amber); min-width: 1.5ch; text-align: center;
+  text-shadow: 0 0 18px rgba(255,176,32,.5);
+}
+
+.rpm { position: relative; height: 4px; margin: 9px 0 12px; background: rgba(255,255,255,.09); border-radius: 3px; overflow: hidden; }
+.rpm > i {
+  position: absolute; inset: 0 auto 0 0; width: 0;
+  background: linear-gradient(90deg, #1a72c8 0%, var(--neon) 55%, var(--acid) 80%, var(--hot) 100%);
+  transition: width .05s linear;
+}
+.rpm > em { position: absolute; top: -3px; width: 2px; height: 10px; background: #fff; opacity: .55; left: 100%; }
+.rpm > i.limiter { animation: stutter .07s steps(2) infinite; }
+@keyframes stutter { 50% { opacity: .35; } }
+
+.meters { display: grid; gap: 7px; }
+.meter { position: relative; }
+.meter label { font-size: .56rem; letter-spacing: .22em; color: var(--dim); display: block; margin-bottom: 3px; }
+.meter span { display: block; height: 7px; width: 0; border-radius: 4px; transition: width .08s linear; }
+.nit span { background: linear-gradient(90deg, #0a6bff, var(--neon)); box-shadow: 0 0 14px rgba(23,184,255,.55); }
+.cut span { background: linear-gradient(90deg, #6f2bff, var(--hot)); box-shadow: 0 0 14px rgba(255,47,109,.5); }
+.cut u { position: absolute; right: 0; top: 20px; height: 7px; width: 100%; border-radius: 4px; background: rgba(255,255,255,.14); z-index: -1; display: block; }
+
+.drift { font-size: .62rem; letter-spacing: .2em; color: var(--acid); opacity: 0; transition: opacity .12s; margin-bottom: 4px; }
+.drift.on { opacity: 1; }
+.drift b { font-size: 1.05rem; margin-left: 6px; font-variant-numeric: tabular-nums; }
+
+/* ── lap / condition (top left) ───────────────────────────────────────── */
+.lap { position: fixed; left: clamp(12px, 2vw, 30px); top: clamp(12px, 2vh, 26px); z-index: 5;
+  padding: 10px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+  backdrop-filter: blur(9px); }
+.lapline b { font-size: 1.5rem; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: .02em; }
+.lapline small { color: var(--dim); margin-left: 8px; font-size: .7rem; letter-spacing: .1em; }
+.cond { color: var(--neon); font-size: .66rem; letter-spacing: .2em; text-transform: uppercase; margin-top: 4px; }
+.warn { color: var(--hot); font-size: .74rem; letter-spacing: .16em; margin-top: 6px; min-height: 1.1em; font-weight: 700; }
+
+/* ── keys legend ──────────────────────────────────────────────────────── */
+.keys { position: fixed; left: clamp(12px, 2vw, 30px); bottom: clamp(12px, 2vh, 26px); z-index: 5;
+  color: var(--dim); font-size: .7rem; line-height: 1.9; }
+.keys kbd { background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.16);
+  border-radius: 4px; padding: 1px 5px; font: inherit; color: var(--ink); margin-right: 2px; }
+.padoff { opacity: .5; }
+.padoff.on { color: var(--acid); opacity: 1; }
+
+/* ── dev overlay ──────────────────────────────────────────────────────── */
+.dev { position: fixed; left: 50%; transform: translateX(-50%); top: 10px; z-index: 6;
+  display: none; gap: 14px; font-size: .7rem; color: var(--acid);
+  background: rgba(0,0,0,.5); border: 1px solid rgba(182,255,47,.25); border-radius: 8px; padding: 5px 12px; }
+.dev.show { display: flex; }
+.dev span { font-variant-numeric: tabular-nums; }
+
+/* ── settings rail ────────────────────────────────────────────────────── */
+.rail { position: fixed; right: clamp(12px, 2.2vw, 34px); top: clamp(12px, 2vh, 26px); z-index: 5;
+  display: flex; flex-direction: column; gap: 7px; width: min(42vw, 210px);
+  padding: 12px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+  backdrop-filter: blur(9px); font-size: .68rem; }
+.rail label { display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  color: var(--dim); letter-spacing: .1em; text-transform: uppercase; font-size: .58rem; }
+.rail select, .rail input[type=range] { background: #0b1322; color: var(--ink); border: 1px solid var(--line);
+  border-radius: 6px; padding: 3px 5px; font: inherit; max-width: 120px; }
+.rail .chk { justify-content: flex-start; }
+.whhint { color: #66748f; font-size: .62rem; line-height: 1.45; text-transform: none; letter-spacing: 0; margin-top: 2px; }
+
+@media (max-width: 760px) {
+  .keys, .rail { display: none; }
+  .cluster { width: 62vw; }
+}
+
+/* ── per-feature graphics rows ─────────────────────────────────────────────────────── */
+.gfx-rows { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 8px; max-height: 46vh; overflow-y: auto; padding-right: 4px; }
+.gfx-rows .srow { display: block; font-size: 11px; color: #9fb0cc; }
+.gfx-rows .srow .slabel { display: flex; align-items: center; gap: 6px; color: #dbe6f7; }
+.gfx-rows .srow small { display: block; color: #6d7f9c; font-size: 9.5px; line-height: 1.25; margin-top: 1px; }
+.gfx-rows .srow input[type="range"] { flex: 1; min-width: 74px; }
+.gfx-rows .srow b { font-weight: 600; color: #7fe3ff; font-variant-numeric: tabular-nums; min-width: 2.6em; text-align: right; }
+.gfx-rows .srow select { margin-left: auto; }
+/* an approximated feature says so in the UI */
+.gfx-rows .srow.approx .slabel { color: #ffd489; }
+.gfx-rows .srow.approx small::after { content: " (approximated)"; color: #a8834a; }

@@ -1,0 +1,312 @@
+/**
+ * MIDNIGHT CIRCUIT — Phase-2 greybox entry point.
+ *
+ * Loop shape (this is the part that decides whether the game feels the same on every
+ * machine): the simulation runs on a FIXED timestep and the renderer runs whenever the
+ * browser gives us a frame. Render-rate coupling to physics is the classic arcade bug.
+ *
+ * TIME CUT scales the WORLD's clock, not the player's: the rival cars, particles and camera
+ * ease out while your car keeps responding at full rate. That is what makes it a decision
+ * instead of a pause button.
+ */
+
+import { BoxGeometry, Color, InstancedMesh, MathUtils, MeshStandardMaterial, Object3D, PerspectiveCamera, Scene, Vector3 } from 'three/webgpu';
+import { CARS, CAR_IDS } from './core/cars.ts';
+import { FIXED_DT, Vehicle, type CarState } from './core/physics.ts';
+import { buildTestTrack, makeGroundDisc, type TestTrack } from './core/track.ts';
+import { createNightRenderer, buildNightRig, QualityPresets, type NightRenderer } from './render/renderer.ts';
+import { loadCar, proxyCar, type RiggedCar } from './render/carModel.ts';
+import { createInput } from './game/input.ts';
+import { createCameraRig } from './game/camera.ts';
+import { WEATHER, type WeatherId } from './game/weather.ts';
+import { createWeatherFx, createNeonLightPool, type NeonAnchor } from './render/weatherFx.ts';
+import { createHud } from './ui/hud.ts';
+import { idleInput } from './core/types.ts';
+import './style.css';
+
+const ASSET_BASE = 'cars/';   // vite publicDir = game/assets
+
+interface App {
+  renderer: NightRenderer;
+  scene: Scene;
+  camera: PerspectiveCamera;
+  track: TestTrack;
+  car: RiggedCar;
+  sim: Vehicle;
+  input: ReturnType<typeof createInput>;
+  camRig: ReturnType<typeof createCameraRig>;
+  hud: ReturnType<typeof createHud>;
+  weather: WeatherId;
+  clock: { last: number; acc: number };
+  timeOfDay: number;
+  paused: boolean;
+  fps: { v: number; acc: number; n: number };
+}
+
+async function boot() {
+  const canvas = document.getElementById('stage') as HTMLCanvasElement | null;
+  if (!canvas) throw new Error('#stage canvas missing');
+  const status = document.getElementById('status')!;
+  const setStatus = (txt: string) => { status.textContent = txt; };
+
+  const params = new URLSearchParams(location.search);
+  const carId = (params.get('car') as typeof CAR_IDS[number]) ?? 'vesper';
+  const spec = CARS[carId] ?? CARS.vesper;
+  const tier = (params.get('q') as keyof typeof QualityPresets) ?? 'high';
+
+  const scene = new Scene();
+  const renderer = createNightRenderer(canvas, tier, scene);
+  const rig = buildNightRig(scene, QualityPresets[tier]);
+
+  setStatus('Building greybox circuit…');
+  const track = buildTestTrack();
+  scene.add(track.group);
+  scene.add(makeGroundDisc());
+
+  // a starter grid of emissive pylons: reference geometry close to the car is what sells
+  // velocity (RESEARCH.md §2), so the straights are deliberately not empty
+  // Their positions and colours double as the anchors for the pooled dynamic lights, so the
+  // Dynamic Lights row has something real to ration.
+  const neon: NeonAnchor[] = addRoadsideNeon(scene, track);
+  const fx = createWeatherFx(scene);
+  const lights = createNeonLightPool(scene, neon);
+
+  setStatus(`Loading ${spec.name}…`);
+  let car: RiggedCar;
+  try {
+    car = await loadCar(spec, `${ASSET_BASE}${spec.id}.glb`);
+  } catch (err) {
+    // Never a silent fallback: the overlay says which path ran, because a proxy car and a
+    // real car feel completely different and I must not mistake one for the other.
+    console.warn('[MidnightCircuit] GLB load failed, using proxy rig', err);
+    car = proxyCar(spec);
+    setStatus(`Proxy rig (${spec.name}) — asset failed to load`);
+  }
+  scene.add(car.root);
+
+  // start on the grid, facing down the main straight
+  const p0 = track.pts[2];
+  const startYaw = Math.atan2(p0.dirX, p0.dirZ);
+  const sim = new Vehicle(spec);
+  sim.reset(p0.x, p0.z, startYaw, p0.y + spec.gearing.wheelRadiusM + 0.2);
+
+  const camera = renderer.camera;
+  const sprayAnchor = new Vector3();
+  const input = createInput();
+  const camRig = createCameraRig();
+  const hud = createHud();
+
+  const app: App = {
+    renderer, scene, camera, track, car, sim, input, camRig, hud,
+    weather: (params.get('weather') as WeatherId) ?? 'nightRain',
+    clock: { last: performance.now(), acc: 0 },
+    timeOfDay: Number(params.get('tod') ?? 0.82),
+    paused: false,
+    fps: { v: 60, acc: 0, n: 0 },
+  };
+
+  fx.setWeather(app.weather, renderer.preset.particleBudget);
+  lights.setCount(renderer.preset.maxDynamicLights);
+  // the per-feature rows are part of the HUD, but they edit the renderer's preset, so they are
+  // mounted and fed from here rather than having the HUD know about the renderer
+  hud.mountSettings(renderer.preset);
+  hud.onSettings((p) => {
+    renderer.setQuality('custom', p);
+    fx.setBudget(renderer.preset.particleBudget);
+    lights.setCount(renderer.preset.maxDynamicLights);
+  });
+
+  let devOn = false;
+  let devEdge = false;
+  document.getElementById('boot')?.classList.add('gone');
+  setTimeout(() => document.getElementById('boot')?.remove(), 600);
+
+  let bestLap = 0;
+  let lapStart = 0;
+  let prevT = 0;
+  let hudAcc = 0;
+
+  const frame = (now: number) => {
+    let dt = (now - app.clock.last) / 1000;
+    app.clock.last = now;
+    if (!Number.isFinite(dt) || dt < 0) dt = 0;
+    dt = Math.min(dt, 0.25);                 // tab-out guard: never simulate the gap
+
+    app.fps.acc += dt; app.fps.n++;
+    if (app.fps.acc > 0.5) { app.fps.v = app.fps.n / app.fps.acc; app.fps.acc = 0; app.fps.n = 0; }
+
+    const edges = input.pollEdges();
+    if (edges.has('camera')) camRig.cycle();
+    if (edges.has('restart')) {
+      sim.reset(p0.x, p0.z, startYaw, p0.y + spec.gearing.wheelRadiusM + 0.2);
+      lapStart = 0; prevT = 0;
+    }
+    if (edges.has('pause')) app.paused = !app.paused;
+    if (devEdge) { devOn = !devOn; hud.setDev(devOn); }
+
+    const inp = app.paused ? idleInput() : input.read();
+
+    // ── fixed-step physics, decoupled from the render rate ──────────────────────────
+    app.clock.acc += dt;
+    let steps = 0;
+    const maxSteps = 12;                     // never let a stall cascade into a spiral
+    while (app.clock.acc >= FIXED_DT && steps < maxSteps) {
+      sim.step(inp, FIXED_DT, {
+        ground: (x, z, y) => track.sample(x, z, y),
+        walls: (x, z, y, r) => track.wallSample(x, z, y, r),
+        wetness: WEATHER[app.weather].wetness,
+        wind: WEATHER[app.weather].wind,
+      });
+      app.clock.acc -= FIXED_DT;
+      steps++;
+    }
+    if (steps === maxSteps) app.clock.acc = 0;
+
+    const s = sim.s;
+
+    // Rear-tyre contact point for spray, from the car's real wheelbase rather than a magic
+    // number — a long car has to throw spray from behind a long car.
+    const halfWB = (spec.dims.wheelbaseMm / 1000) * 0.42;
+    sprayAnchor.set(
+      s.x - Math.sin(s.yaw) * halfWB,
+      s.y - spec.gearing.wheelRadiusM * 0.6,
+      s.z - Math.cos(s.yaw) * halfWB,
+    );
+
+    // ── lap timing on the centreline parameter: crossing t wrap == a lap ────────────
+    const prog = track.progress(s.x, s.z);
+    if (prog.t < prevT - 0.7) {
+      const lap = now / 1000 - lapStart;
+      if (lapStart && (bestLap === 0 || lap < bestLap)) bestLap = lap;
+      lapStart = now / 1000;
+    }
+    prevT = prog.t;
+
+    // ── visuals ─────────────────────────────────────────────────────────────────────
+    car.update(s, dt);
+    camRig.update(camera, s, dt, { timeCut: s.timeCut, speedMax: spec.proto!.vmax * 1.13 });
+    followShadow(rig, s);
+
+    const w = WEATHER[app.weather];
+    // Fog goes through the renderer: it multiplies this density by the Volumetric Fog row, so
+    // writing scene.fog directly would have made that settings row do nothing.
+    renderer.setFogDensity(w.fogDensity);
+    renderer.setFogColor(
+      ((Math.round(w.fog[0] * 255) << 16) | (Math.round(w.fog[1] * 255) << 8) | Math.round(w.fog[2] * 255)) >>> 0,
+    );
+    (scene.background as Color).setRGB(w.sky[0], w.sky[1], w.sky[2]);
+
+    // TIME CUT scales the WORLD clock, so the rain slows down with everything else.
+    fx.update(dt * (1 - 0.72 * s.timeCut), {
+      cam: camera.position,
+      sprayFrom: s.speed > 7 ? [sprayAnchor] : [],
+      wetness: Math.max(w.wetness, s.wetness),
+      speed: s.speed,
+      // 'salt' from surfaceOverride means a salted/flooded road, not a loose one — dust only
+      // comes off dirt, sand and rock.
+      loose: s.surface.kind === 'dirt' || s.surface.kind === 'sand' || s.surface.kind === 'rock',
+    });
+    lights.update(s.x, s.z, Math.sin(s.yaw), Math.cos(s.yaw), dt);
+    applyTimeOfDay(rig, app.timeOfDay, w);
+    renderer.setGrade({
+      wetness: Math.max(w.wetness, s.wetness),
+      speedNorm: Math.min(1, s.speed / (spec.proto!.vmax * 1.13)),
+      timeCut: s.timeCut,
+      weatherDim: w.dim,
+      weatherWhite: w.white,
+    });
+    renderer.render();
+
+    hudAcc += dt;
+    if (hudAcc > 1 / 24) {                    // HUD at 24 Hz: readable, and it cannot cost frames
+      hudAcc = 0;
+      hud.update({
+        kmh: s.kmh, rpm: s.rpm, redline: spec.power.rpmRedline, gear: s.gear,
+        nitrous: s.nitrous, timeCut: s.timeCut, timeCutCharge: s.timeCutCharge,
+        drift: s.drift, slip: Math.abs(s.slipR), offTrack: prog.dist > track.width / 2 + 2.6,
+        lap: bestLap, lapProgress: prog.t, fps: app.fps.v,
+        camera: camRig.view, car: spec.name, weather: app.weather,
+        pad: input.padConnected, backend: renderer.stats().backend,
+        tris: renderer.stats().tris, calls: renderer.stats().calls,
+      });
+    }
+  };
+
+  hud.onSelectWeather((w) => {
+    app.weather = w;
+    fx.setWeather(w, renderer.preset.particleBudget);
+  });
+  hud.onSelectCar((id) => { location.search = `?car=${id}&q=${tier}`; });
+  hud.onQuality((q) => {
+    renderer.setQuality(q, QualityPresets[q]);
+    hud.syncSettings(renderer.preset);      // the rows must show what the tier actually set
+    // Both budget rows re-apply against the tier the player just picked.
+    fx.setBudget(renderer.preset.particleBudget);
+    lights.setCount(renderer.preset.maxDynamicLights);
+  });
+  hud.onTimeOfDay((v) => { app.timeOfDay = v; });
+  window.addEventListener('keydown', (e) => { if (e.code === 'Backquote') devEdge = true; });
+  requestAnimationFrame(frame);
+}
+
+function followShadow(rig: { moon: import('three/webgpu').DirectionalLight }, s: CarState) {
+  // the shadow frustum must travel with the car or the shadow map runs out of world
+  rig.moon.target.position.set(s.x, s.y, s.z);
+  rig.moon.position.set(s.x - 60, s.y + 100, s.z + 40);
+  rig.moon.target.updateMatrixWorld();
+}
+
+/**
+ * Time of day on a night map: instead of a sun, we move the moon's colour and intensity and
+ * lift the sky toward dawn. 0 = deep night, 1 = pre-dawn blue. RESEARCH.md §2 took this
+ * progression straight from Underground 2's dusk→pre-dawn arc.
+ */
+function applyTimeOfDay(rig: { moon: import('three/webgpu').DirectionalLight; ambient: import('three/webgpu').HemisphereLight }, tod: number, w: typeof WEATHER[WeatherId]) {
+  const k = MathUtils.clamp(tod, 0, 1);
+  rig.moon.intensity = 0.16 + k * 0.85;
+  rig.moon.color.setRGB(
+    MathUtils.lerp(0.42, 0.78, k) * w.lightMul,
+    MathUtils.lerp(0.52, 0.82, k) * w.lightMul,
+    MathUtils.lerp(0.72, 0.98, k) * w.lightMul,
+  );
+  rig.ambient.intensity = 0.24 + k * 0.6;
+}
+
+/** instanced emissive pylons along the barrier line — cheap, and the single best speed cue */
+function addRoadsideNeon(scene: Scene, track: TestTrack): NeonAnchor[] {
+  const geo = new BoxGeometry(0.22, 2.6, 0.22);
+  const mat = new MeshStandardMaterial({ color: 0x05070d, emissive: new Color(0.05, 0.6, 1.0), emissiveIntensity: 4.2 });
+  const count = Math.floor(track.pts.length / 6) * 2;
+  const mesh = new InstancedMesh(geo, mat, count);
+  mesh.name = 'neonPylons';
+  const t = new Object3D();
+  let i = 0;
+  const palette: Array<[number, number, number]> = [[0.05, 0.6, 1.0], [1.0, 0.08, 0.42], [0.62, 0.05, 1.0], [0.02, 0.9, 0.7]];
+  const anchors: NeonAnchor[] = [];
+  for (let k = 0; k < track.pts.length; k += 6) {
+    const p = track.pts[k];
+    for (const side of [1, -1]) {
+      if (i >= count) break;
+      const off = track.width / 2 + 4.4;
+      t.position.set(p.x + p.nx * off * side, p.y + 1.3, p.z + p.nz * off * side);
+      t.rotation.set(0, Math.atan2(p.dirX, p.dirZ), 0);
+      t.updateMatrix();
+      mesh.setMatrixAt(i, t.matrix);
+      const c = palette[(Math.floor(k / 6) + (side > 0 ? 0 : 2)) % palette.length];
+      mesh.setColorAt(i, new Color(...c));
+      anchors.push({ x: t.position.x, z: t.position.z, r: c[0], g: c[1], b: c[2] });
+      i++;
+    }
+  }
+  mesh.count = i;
+  mesh.instanceMatrix.needsUpdate = true;
+  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  scene.add(mesh);
+  return anchors;
+}
+
+boot().catch((err) => {
+  console.error(err);
+  const el = document.getElementById('status');
+  if (el) el.textContent = `Failed to start: ${String(err)}`;
+});

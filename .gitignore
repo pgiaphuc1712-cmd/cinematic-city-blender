@@ -20,3 +20,7 @@ source/refs/
 /car_spec/
 /tools/
 /game/node_modules/
+
+# game: large binary car assets stay out of git; they are copies of the user originals
+/game/assets/
+/game/dist/

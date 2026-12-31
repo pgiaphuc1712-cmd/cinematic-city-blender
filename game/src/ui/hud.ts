@@ -1,0 +1,232 @@
+/**
+ * HUD. DOM, not canvas: it costs nothing to re-render, it stays crisp at any resolution, and
+ * it is the only layer that can be debugged in the inspector.
+ *
+ * HUD discipline is subtraction (RESEARCH.md §2) — so the default readout is speed, gear, the
+ * nitrous meter and the Time Cut meter. Everything else appears when it is relevant, or when
+ * the dev overlay is on.
+ */
+
+import { CAR_IDS } from '../core/cars.ts';
+import { WEATHER, WEATHER_IDS, type WeatherId } from '../game/weather.ts';
+import { CAMERA_VIEWS } from '../game/camera.ts';
+import { SETTING_ROWS, clonePreset, sanitize, type QualityPreset, type SettingRow, TIERS } from '../render/quality.ts';
+
+export interface HudData {
+  kmh: number; rpm: number; redline: number; gear: number;
+  nitrous: number; timeCut: number; timeCutCharge: number;
+  drift: number; slip: number; offTrack: boolean;
+  lap: number; lapProgress: number; fps: number;
+  camera: string; car: string; weather: string;
+  pad: boolean; backend: string; tris: number; calls: number;
+}
+
+export interface Hud {
+  update(d: HudData): void;
+  onSelectWeather(cb: (w: WeatherId) => void): void;
+  onSelectCar(cb: (id: string) => void): void;
+  onQuality(cb: (q: (typeof TIERS)[number]) => void): void;
+  onTimeOfDay(cb: (v: number) => void): void;
+  /** Build the per-feature graphics rows. Call once. */
+  mountSettings(preset: QualityPreset): void;
+  /** Push a tier's values into the widgets after the player changes tier. */
+  syncSettings(preset: QualityPreset): void;
+  /** Fires with a full mutated preset whenever the player touches any graphics row. */
+  onSettings(cb: (p: QualityPreset) => void): void;
+  setDev(on: boolean): void;
+  toast(msg: string, ms?: number): void;
+}
+
+const fmt = (s: number) => {
+  if (!s) return '--:--.---';
+  const m = Math.floor(s / 60);
+  const r = s - m * 60;
+  return `${m}:${r.toFixed(3).padStart(6, '0')}`;
+};
+
+export function createHud(root = document.body): Hud {
+  const el = (id: string, cls: string, html = '') => {
+    const d = document.createElement('div');
+    d.id = id;
+    d.className = cls;
+    d.innerHTML = html;
+    root.appendChild(d);
+    return d;
+  };
+
+  // ── bottom-right speed cluster
+  el('hud-cluster', 'cluster', `
+    <div class="drift" id="hud-drift"><span class="dl">DRIFT</span><b id="hud-drift-v"></b></div>
+    <div class="row">
+      <div class="speed"><span id="hud-kmh">0</span><i>km/h</i></div>
+      <div class="gear" id="hud-gear">N</div>
+    </div>
+    <div class="rpm"><i id="hud-rpm"></i><em id="hud-redline"></em></div>
+    <div class="meters">
+      <div class="meter nit"><label>NITROUS</label><span id="hud-nit"></span></div>
+      <div class="meter cut"><label>TIME CUT</label><span id="hud-cut"></span><u id="hud-cut-c"></u></div>
+    </div>`);
+
+  // ── top-left lap / condition
+  el('hud-lap', 'lap', `
+    <div class="lapline"><b id="hud-lap">--:--.---</b><small id="hud-prog"></small></div>
+    <div class="cond" id="hud-cond"></div>
+    <div class="warn" id="hud-warn"></div>`);
+
+  // ── bottom-left control legend
+  el('hud-keys', 'keys', `
+    <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> drive · <kbd>Space</kbd> handbrake</div>
+    <div><kbd>Shift</kbd> nitrous · <kbd>E</kbd> Time Cut · <kbd>C</kbd> camera · <kbd>R</kbd> restart · <kbd>Esc</kbd> pause</div>
+    <div class="padoff" id="hud-pad">gamepad: not detected</div>`);
+
+  // ── dev overlay (toggle with backtick)
+  const dev = el('hud-dev', 'dev', `
+    <span id="hud-fps"></span>
+    <span id="hud-backend"></span>
+    <span id="hud-draw"></span>
+    <span id="hud-cam"></span>`);
+
+  // ── settings rail
+  el('hud-rail', 'rail', `
+    <label>Car <select id="sel-car">${CAR_IDS.map((c) => `<option value="${c}">${c}</option>`).join('')}</select></label>
+    <label>Weather <select id="sel-weather">${WEATHER_IDS.map((w) => `<option value="${w}">${WEATHER[w].label}</option>`).join('')}</select></label>
+    <label>Graphics <select id="sel-q">${TIERS.map((q) => `<option value="${q}">${q}</option>`).join('')}</select></label>
+    <label>Time of day <input id="rng-tod" type="range" min="0" max="1" step="0.01" value="0.82"></label>
+    <label class="chk"><input id="chk-dev" type="checkbox"> dev overlay</label>
+    <div class="sec">Graphics detail</div>
+    <div id="gfx-rows" class="gfx-rows"></div>
+    <div class="whhint" id="hud-whhint"></div>`);
+
+  const q = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+  const kmhEl = q('hud-kmh'), gearEl = q('hud-gear'), rpmEl = q('hud-rpm'), redEl = q('hud-redline');
+  const nitEl = q('hud-nit'), cutEl = q('hud-cut'), cutCEl = q('hud-cut-c');
+  const driftEl = q('hud-drift'), driftV = q('hud-drift-v');
+  const lapEl = q('hud-lap'), progEl = q('hud-prog'), condEl = q('hud-cond'), warnEl = q('hud-warn');
+  const padEl = q('hud-pad'), fpsEl = q('hud-fps'), beEl = q('hud-backend'), drawEl = q('hud-draw'), camEl = q('hud-cam');
+  const whHint = q('hud-whhint');
+  const speedEl = kmhEl.parentElement as HTMLElement;
+
+  let devOn = false;
+  let lastToast = 0;
+
+  // ── graphics rows ───────────────────────────────────────────────────────────────────
+  // The preset the player is editing. Every tier loads into it, so picking Ultra and then
+  // moving one slider keeps Ultra as the starting point and just detaches the label.
+  let editing: QualityPreset = clonePreset('high');
+  let settingsCb: ((p: QualityPreset) => void) | null = null;
+  const widgets: Array<{ row: SettingRow; set: (v: number | boolean) => void }> = [];
+
+  const mountSettings2 = (preset: QualityPreset) => {
+    editing = { ...preset };
+    const host = q('gfx-rows');
+    host.innerHTML = '';
+    widgets.length = 0;
+    for (const row of SETTING_ROWS) {
+      const label = document.createElement('label');
+      label.className = `srow ${row.kind}${row.native ? '' : ' approx'}`;
+
+      const head = document.createElement('span');
+      head.className = 'slabel';
+      // "≈" is the honesty marker: an approximated feature says so in the UI, not only in a doc
+      head.textContent = row.native ? row.label : `${row.label} ≈`;
+      head.title = row.native ? row.hint : `${row.hint}\n\nApproximation — ${row.note ?? ''}`;
+
+      let set: (v: number | boolean) => void;
+      if (row.kind === 'toggle') {
+        const i = document.createElement('input');
+        i.type = 'checkbox';
+        i.checked = Boolean(editing[row.key]);
+        i.addEventListener('change', () => { set(i.checked); });
+        set = (v) => { i.checked = Boolean(v); commit(row, Boolean(v)); };
+        head.append(i);
+      } else if (row.kind === 'choice') {
+        const s = document.createElement('select');
+        for (const o of row.options ?? []) {
+          const opt = document.createElement('option');
+          opt.value = String(o);
+          opt.textContent = String(o);
+          s.append(opt);
+        }
+        s.value = String(editing[row.key]);
+        s.addEventListener('change', () => { set(Number(s.value)); });
+        set = (v) => { s.value = String(v); commit(row, Number(v)); };
+        head.append(s);
+      } else {
+        const r = document.createElement('input');
+        r.type = 'range';
+        r.min = String(row.min ?? 0); r.max = String(row.max ?? 1); r.step = String(row.step ?? 0.01);
+        r.value = String(editing[row.key]);
+        const out = document.createElement('b');
+        const show = () => { out.textContent = Number(r.value).toFixed(r.step.includes('.') ? 2 : 0); };
+        r.addEventListener('input', () => { show(); set(Number(r.value)); });
+        show();
+        set = (v) => { r.value = String(v); show(); commit(row, Number(v)); };
+        head.append(r, out);
+      }
+
+      const hint = document.createElement('small');
+      hint.textContent = row.hint;
+      label.append(head, hint);
+      host.append(label);
+      widgets.push({ row, set });
+    }
+  };
+
+  const commit = (row: SettingRow, v: number | boolean) => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (editing as unknown as Record<string, any>)[row.key] = v;
+    settingsCb?.(sanitize(editing));
+  };
+
+
+  return {
+    update(d) {
+      kmhEl.textContent = String(Math.round(d.kmh));
+      gearEl.textContent = d.gear === 0 ? 'R' : String(d.gear);
+      const rev = Math.min(1, d.rpm / d.redline);
+      rpmEl.style.width = `${rev * 100}%`;
+      redEl.style.left = `${(d.rpm / d.redline) * 100}%`;
+      rpmEl.classList.toggle('limiter', rev > 0.965);
+      nitEl.style.width = `${d.nitrous * 100}%`;
+      cutEl.style.width = `${d.timeCut * 100}%`;
+      cutCEl.style.width = `${d.timeCutCharge * 100}%`;
+      driftEl.classList.toggle('on', d.drift > 0.05);
+      driftV.textContent = d.drift > 0.05 ? `×${(1 + d.drift * 2.4).toFixed(2)}` : '';
+      lapEl.textContent = fmt(d.lap);
+      progEl.textContent = `${Math.round(d.lapProgress * 100)}%`;
+      warnEl.textContent = d.offTrack ? 'OFF TRACK' : '';
+      condEl.textContent = WEATHER[d.weather as WeatherId]?.label ?? d.weather;
+      padEl.textContent = d.pad ? 'gamepad: connected' : 'gamepad: not detected';
+      padEl.classList.toggle('on', d.pad);
+      // the whole cluster leans with speed — an unreadable dial is a worse dial
+      speedEl.style.transform = `scale(${1 + Math.min(0.22, d.kmh / 1400)})`;
+      if (devOn) {
+        fpsEl.textContent = `${d.fps.toFixed(0)} fps`;
+        beEl.textContent = d.backend;
+        drawEl.textContent = `${(d.tris / 1000).toFixed(0)}k tris · ${d.calls} calls`;
+        camEl.textContent = CAMERA_VIEWS.find((c) => c.id === d.camera)?.label ?? d.camera;
+      }
+    },
+    setDev(on) { devOn = on; dev.classList.toggle('show', on); },
+    toast(msg, ms = 2600) {
+      warnEl.textContent = msg;
+      lastToast = performance.now() + ms;
+      setTimeout(() => { if (performance.now() > lastToast) warnEl.textContent = ''; }, ms);
+    },
+    onSelectWeather(cb) {
+      const s = q<HTMLSelectElement>('sel-weather');
+      const apply = () => { cb(s.value as WeatherId); whHint.textContent = WEATHER[s.value as WeatherId].hint; };
+      s.addEventListener('change', apply);
+      apply();
+    },
+    onSelectCar(cb) { q<HTMLSelectElement>('sel-car').addEventListener('change', (e) => cb((e.target as HTMLSelectElement).value)); },
+    onQuality(cb) { q<HTMLSelectElement>('sel-q').addEventListener('change', (e) => cb((e.target as HTMLSelectElement).value as (typeof TIERS)[number])); },
+    onTimeOfDay(cb) { q<HTMLInputElement>('rng-tod').addEventListener('input', (e) => cb(Number((e.target as HTMLInputElement).value))); },
+    mountSettings(preset) { editing = clonePreset(preset.name === 'Photo Mode' ? 'photo' : 'custom'); mountSettings2(preset); },
+    syncSettings(preset) {
+      editing = { ...preset };
+      for (const w of widgets) w.set(preset[w.row.key] as number | boolean);
+    },
+    onSettings(cb) { settingsCb = cb; },
+  };
+}
