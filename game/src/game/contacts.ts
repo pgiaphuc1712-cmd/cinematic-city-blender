@@ -168,25 +168,43 @@ export function resolvePair(a: ContactBody, b: ContactBody, opts: { restitution?
   return -relN;
 }
 
+export interface FieldResolution {
+  /** strongest closing speed this step, m/s — what a "did I get hit" cue should key off */
+  closing: number;
+  /** how many pairs were actually in contact, whether or not they were still approaching */
+  touching: number;
+}
+
 /**
  * All pairs, repeatedly. A single pass is not enough for a stack: separating cars 1–2 pushes car 1
  * into car 3, which is the classic one-iteration contact bug. Three relaxation passes converge on a
  * grid and a four-car pile-up, and 11 cars is 55 pairs, so it is free.
+ *
+ * It reports two numbers because they answer different questions and a single value conflated them:
+ * a car resting against another after the impulse has been applied IS in contact but has no closing
+ * speed, so keying everything off the impulse made "are these two cars touching" unobservable — a
+ * test of the chase scenario reported zero contacts while the solver was separating hulls on 34
+ * consecutive frames.
  */
-export function resolveField(bodies: ContactBody[], maxDistance = 12, iterations = 3): number {
-  let worst = 0;
+export function resolveField(bodies: ContactBody[], maxDistance = 12, iterations = 3): FieldResolution {
+  let closing = 0, touching = 0;
   for (let pass = 0; pass < iterations; pass++) {
+    let touched = 0;
     for (let i = 0; i < bodies.length; i++) {
       for (let k = i + 1; k < bodies.length; k++) {
         const a = bodies[i], b = bodies[k];
         const dx = a.x - b.x, dz = a.z - b.z;
         if (dx * dx + dz * dz > maxDistance * maxDistance) continue;
+        const before = contactPair(a, b);
+        if (!before) continue;
+        touched++;
         const hit = resolvePair(a, b);
-        if (pass === iterations - 1 && hit > worst) worst = hit;
+        if (pass === iterations - 1 && hit > closing) closing = hit;
       }
     }
+    if (pass === iterations - 1) touching = touched;
   }
-  return worst;
+  return { closing, touching };
 }
 
 /** A physics body as a contact body, reading the fields both share. */

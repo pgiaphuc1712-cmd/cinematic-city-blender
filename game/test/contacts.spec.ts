@@ -145,8 +145,9 @@ describe('impulse response', () => {
   it('a full field resolves every pair and stays finite', () => {
     const bodies = Array.from({ length: 11 }, (_, i) => box(i % 2 ? 0.8 : -0.8, i * 3.0, 0));
     for (const b of bodies) b.vz = 15;
-    const worst = resolveField(bodies);
-    expect(Number.isFinite(worst)).toBe(true);
+    const res = resolveField(bodies);
+    expect(Number.isFinite(res.closing)).toBe(true);
+    expect(res.touching).toBeGreaterThan(0);     // they started stacked, so something had to be solved
     for (const b of bodies) {
       expect(Number.isFinite(b.x + b.z + b.vx + b.vz + b.yawRate)).toBe(true);
     }

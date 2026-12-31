@@ -312,7 +312,7 @@ async function boot() {
         bodies.length = 0;
         bodies.push(bodyOf(sim.s, spec));
         for (const r of field) bodies.push(bodyOf(r.sim.s, r.spec));
-        if (resolveField(bodies) > 1.5) contact = 1;
+        if (resolveField(bodies).closing > 1.5) contact = 1;
         writeBack(bodies[0], sim.s);
         for (let i = 0; i < field.length; i++) writeBack(bodies[i + 1], field[i].sim.s);
       }
