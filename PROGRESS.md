@@ -250,3 +250,22 @@ The on-screen failure panel paid for itself immediately: your run reported
    `pipeline.render()` now strips the chain to the scene pass and keeps driving, with a warning
    naming the reason and stating that the picture is ungraded — so a shader incompatibility
    degrades the look instead of producing a black screen.
+
+### Steering was mirrored (your report)
+
+`steer = +1` (D / stick-right) turned the car to the **left**. The model runs a left-positive body
+frame — forward `(sin yaw, cos yaw)`, lateral `(cos yaw, −sin yaw)` = the driver's left, which is
+also exactly what `root.rotateY(yaw)` draws — while input, gamepad axes and the HUD are
+right-positive. Nothing bridged them, so:
+
+1. the car turned away from the wheel; and
+2. the stability-assist term, which reads `vLat` (model frame), was **fighting the driver's own
+   steering** rather than supporting it.
+
+Fixed with a documented one-line frame bridge in `physics.ts`, so `s.steer` stays model-frame and
+the drawn front wheels agree with the direction of travel.
+
+**Why 156 tests missed it:** every physics test measured a *magnitude* — grip, drift score,
+gearing, top speed. A mirrored wheel changes none of them. There are now five directional tests
+(one per car in the roster, plus mesh-vs-travelled heading and a chase-camera-behind-the-car
+check), and I confirmed they fail when the fix is reverted.

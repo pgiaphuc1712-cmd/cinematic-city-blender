@@ -111,3 +111,17 @@ describe('animation loop', () => {
     expect(src).toMatch(/catch \(err\) \{[\s\S]{0,120}diag\.fatal\(err\);[\s\S]{0,60}return;/);
   });
 });
+
+describe('chase camera sits behind the car', () => {
+  it('is on the trailing side of the car, so steering is not mirrored', () => {
+    // A camera in front of the car makes left read as right no matter how correct the physics is.
+    const rig = createCameraRig();
+    rig.set('chase');
+    const cam = mk();
+    const s = moving({ speed: 55, vLong: 55, vz: 55, vx: 0 });
+    for (let i = 0; i < 240; i++) rig.update(cam, s, 1 / 60, { timeCut: 0, speedMax: 90 });
+    const fwd = new Vector3(Math.sin(s.yaw), 0, Math.cos(s.yaw));
+    const toCam = cam.position.clone().sub(new Vector3(s.x, s.y, s.z)).setY(0);
+    expect(toCam.dot(fwd)).toBeLessThan(-1);     // strictly behind
+  });
+});

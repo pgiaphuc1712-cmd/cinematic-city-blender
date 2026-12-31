@@ -387,3 +387,64 @@ describe('drag model', () => {
     }
   });
 });
+
+/**
+ * Steering DIRECTION. The whole suite measured magnitudes — grip, drift score, gearing, top
+ * speed — and a mirrored steering wheel changes none of them, so the car drove opposite to the
+ * input and every test was green. These encode the axis itself.
+ *
+ * Convention, stated once: forward = (sin yaw, cos yaw), the lateral axis (cos yaw, −sin yaw) is
+ * the driver's LEFT, and three's `rotateY(+yaw)` swings a nose at +z toward +x. So a RIGHT turn
+ * is a NEGATIVE yaw, and facing +z with y-up the driver's right hand points at −x.
+ */
+describe('steering direction', () => {
+  function rollIn(carId: (typeof CAR_IDS)[number], seconds = 2.5) {
+    const v = new Vehicle(CARS[carId]);
+    v.reset(0, 0, 0, 0.4);
+    for (let i = 0; i < SECS(seconds); i++) v.step(FULL_THROTTLE, FIXED_DT, ctx());
+    return v;
+  }
+
+  it('steer +1 (D / stick right) moves the car to the driver’s right', () => {
+    const v = rollIn('vesper');
+    expect(v.s.speed).toBeGreaterThan(15);
+    const x0 = v.s.x;
+    for (let i = 0; i < SECS(1); i++) v.step({ ...FULL_THROTTLE, steer: 1 }, FIXED_DT, ctx());
+    expect(v.s.x - x0).toBeLessThan(0);          // toward −x == right when heading +z
+    expect(v.s.yaw).toBeLessThan(0);             // left-positive frame ⇒ right turn is negative
+    expect(v.s.yawRate).toBeLessThan(0);
+  });
+
+  it('steer −1 mirrors it', () => {
+    const v = rollIn('vesper');
+    const x0 = v.s.x;
+    for (let i = 0; i < SECS(1); i++) v.step({ ...FULL_THROTTLE, steer: -1 }, FIXED_DT, ctx());
+    expect(v.s.x - x0).toBeGreaterThan(0);
+    expect(v.s.yaw).toBeGreaterThan(0);
+  });
+
+  it('the wheels drawn are the wheels driving', () => {
+    // carModel applies `root.rotateY(state.yaw)` and `wheels[i].rotation.y = state.steer`.
+    // Both are model-frame, so after a right turn the drawn heading and the travelled heading
+    // must agree in sign — otherwise the car visibly slides the wrong way.
+    const v = rollIn('vesper');
+    for (let i = 0; i < SECS(0.8); i++) v.step({ ...FULL_THROTTLE, steer: 1 }, FIXED_DT, ctx());
+    const drawn = v.s.yaw;                       // what rotateY() will render
+    const travelled = Math.atan2(v.s.vx, v.s.vz);
+    expect(Math.sign(drawn)).toBe(Math.sign(travelled));
+    expect(Math.abs(drawn)).toBeGreaterThan(0.05);
+    // and the front axle points the same way the car is turning
+    expect(Math.sign(v.s.steer)).toBe(Math.sign(v.s.yawRate));
+  });
+
+  it('every car in the roster turns the way the input says', () => {
+    for (const id of CAR_IDS) {
+      const v = new Vehicle(CARS[id]);
+      v.reset(0, 0, 0, 0.4);
+      for (let i = 0; i < SECS(1.6); i++) v.step(FULL_THROTTLE, FIXED_DT, ctx());
+      const x0 = v.s.x;
+      for (let i = 0; i < SECS(0.8); i++) v.step({ ...FULL_THROTTLE, steer: 1 }, FIXED_DT, ctx());
+      expect(v.s.x - x0, `${id} turned the wrong way`).toBeLessThan(0);
+    }
+  });
+});

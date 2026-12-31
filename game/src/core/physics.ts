@@ -376,7 +376,16 @@ export class Vehicle {
 
     /* ────────────────────────────────────────────────────────── tyres */
     const speedSteer = lerp(0.56, 0.052, Math.pow(clamp(speed / 88, 0, 1), 0.52));
-    let desired = input.steer * speedSteer;
+    // FRAME BRIDGE — the one place the two conventions meet.
+    // This model runs a LEFT-positive body frame: forward is (sin yaw, cos yaw) and the lateral
+    // axis (cos yaw, −sin yaw) is the driver's LEFT, so positive yaw / yawRate / steer / vLat all
+    // mean "left". That is not an accident to work around — it is exactly what `root.rotateY(yaw)`
+    // draws, so the mesh, the camera and the maths agree. Input, gamepad axes and the HUD are
+    // RIGHT-positive (D and stick-right are +1), so the sign flips here, once, and `s.steer`
+    // downstream stays in the model frame.
+    // Before this bridge the car turned away from the wheel, and the stability-assist term below
+    // — which reads vLat, a model-frame quantity — was fighting the driver's own steering.
+    let desired = -input.steer * speedSteer;
     // `assist` is the source table's countersteer / stability strength. Applied flat it makes
     // the car point where it is going and no slide can survive — correct for their demo, fatal
     // for a drift game. It stays strong at low/mid speed (forgiving) and yields to driver
