@@ -152,6 +152,17 @@ export function facadeColour(kind: string, variation = 0.5): [number, number, nu
   return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
 }
 
+/**
+ * Rooftop materials, from `source/lib/mats/base.py`. `woods()` builds `wood_tank` for the water
+ * tanks the brief keeps mentioning (P1: "stained white stucco, 2 wooden tanks"; P2: "tank + cooling
+ * unit on roof"), finishing at roughness `.80 + d * .1`; `simple()` holds `rubber_black` at `.62`.
+ */
+export const WOOD_TANK = {
+  ramp: [[0.085, 0.055, 0.034], [0.235, 0.162, 0.100], [0.350, 0.255, 0.165], [0.48, 0.385, 0.275]],
+  roughness: 0.80,
+};
+export const RUBBER_BLACK = { rgb: [0.018, 0.018, 0.019], roughness: 0.62 };
+
 /** The asphalt ramp from `source/lib/mats/base.py:asphalts()`, linear base colour + roughness. */
 export const ASPHALT = {
   ramp: [

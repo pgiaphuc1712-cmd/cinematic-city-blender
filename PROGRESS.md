@@ -680,3 +680,33 @@ its block culled). Only each building's **crown** band seeds a pooled light — 
 thousands of anchors into the nearest-sign search and pull the street pools onto windows instead of
 signage. The cull itself was already throttled to 4 Hz, so the extra bands cost ~1.5 MB/s of buffer
 upload, not per-frame. Suite: **345**.
+
+---
+
+## Water tanks: the thing that makes a Manhattan roofline
+
+The brief mentions rooftop tanks twice — P1 is "stained white stucco, **2 wooden tanks**", P2 is a
+tall neighbour with a "**tank + cooling unit** on roof" — and the game drew a flat slab. `game/src/render/rooftops.ts`
+now places up to two tanks and sometimes a cooling box on every roof with room: 1,131 tanks and 347
+coolers over 2,294 buildings, in two instanced meshes, culled with their own building.
+
+Sizes are **real-world, not sourced** — the tanks are off-camera in the film's shot, so the brief says
+they exist and never dimensions them; typical rooftop tanks are ~3 m across on a short cradle. The
+colours **are** sourced, from `base.py woods()` (`wood_tank` ramp, roughness `.80 + d*.1`) and
+`simple()` (`rubber_black` at `.62`), and the test parses those numbers back out of the Python so the
+constants cannot drift.
+
+Two habits this section is really about:
+
+- **The pure/impure split pays.** `roofDetails(hx, hz, seed)` returns placements, not meshes, so the
+  properties that would otherwise need eyes get asserted: no piece may overhang its own parapet
+  (`|offset| + half-extent ≤ half-roof`) across 40 seeds × 5 roof sizes; the cap holds; a roof too
+  small for a tank gets nothing; the cooler is always the same box (`new Set(shapes).size === 1`).
+- **Delete an API nothing calls.** `roofPieceBudget()` was written to size an instance buffer, then the
+  renderer sized its buffers from the placements it actually generated and the helper was left with no
+  caller. A dead sizing API is the same smell as an advertised control that does nothing, so it went,
+  and a test asserts it stays gone.
+
+Suite: **355**; one falsification note for honesty — my first "varies per building" test compared three
+seeds, all three of which happened to return no pieces, so it was asserting nothing until it failed.
+It now samples 30 seeds and requires several distinct shapes plus at least one non-empty roof.
