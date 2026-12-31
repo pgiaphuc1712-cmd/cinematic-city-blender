@@ -514,3 +514,58 @@ before you cross the line.
 `test/records.spec.ts` adds 17 tests. Both source guards were falsified on purpose (dropping the
 restart reset and the live delta) and both went red, so they are measuring the wiring and not
 their own regexes. Suite: **293**.
+
+---
+
+## Look pass: three measurable colour and lighting bugs
+
+The first visual feedback from a human was "it draws but looks wrong", which is not a diagnosis, so
+the picture was audited for things that can be *measured* here rather than guessed at. Three real
+bugs came out of it, all in the same family.
+
+**1. Every authored colour was too bright, and the worst cases by 12×.** The car table stores paint
+as design-space sRGB triplets (`[0.09, 0.02, 0.45]`), and `new THREE.Color(r, g, b)` does not assume
+that — it writes the numbers straight into the renderer's *linear* working space. Measured on r188:
+
+| | linear red |
+|---|---|
+| `new Color(0.5, 0.5, 0.5)` | 0.50000 |
+| `setRGB(0.5, 0.5, 0.5, SRGBColorSpace)` | 0.21404 |
+
+At the dark end the error is much worse: `0.09` linear instead of `0.0075` — **12×**. That is the
+washed, chalky paint. It was also self-contradicting: the garage swatches are CSS, which *is* sRGB,
+so the car you picked and the car you drove were literally different colours. `src/render/color.ts`
+now owns the conversion and a test asserts the two agree for all 11 cars × 5 liveries. Hex literals
+(`new Color(0x1b2a44)`) were already converted by three, so only the numeric triplets — paint, the
+underbar, the roadside neon palette, and the pooled light colours — needed it.
+
+**2. The cars were black silhouettes because nothing was reflecting.** Paint is `metalness: 0.7` and
+glass is `0.9`, and a metal in three is nothing but a reflection: `envMap`/`scene.environment`
+appeared *nowhere* in the codebase. No light can fix that — hemisphere and directional terms
+contribute almost nothing to a metal. So there is now a procedural night sky
+(`src/render/env.ts`): a 128×64 equirectangular float buffer, near-black at the zenith (the Carbon
+look needs a dark sky so emissive neon reads as light), a thin bright band at the horizon, and hot
+coloured streaks peaking above 1.0 linear so polished panels catch distinct highlights instead of
+one grey smear. It is prefilted through the WebGPU renderer's own `getPMREMGenerator()` — which
+exists in r188's `renderers/common/extras` — and installed as `scene.environment`. The buffer is a
+pure function, so its shape is asserted without a GPU: byte-identical across runs, the brightest row
+*is* the horizon row, the sky above stays under 0.05, and both hue families are present. Failure on
+a driver degrades to a diagnostic line, not a failed boot.
+
+**3. The neon signs were contributing about a quarter of the light they need.** Point lights are
+candela since r155, so this is arithmetic, not taste: the pooled signs ran at `intensity 9` with
+`decay 1.7`, which at 8 m is 9/8^1.7 = **0.26 against a hemisphere ambient of 0.55** — the neon was
+never what lit the wet tarmac. `neonPoolIntensity` now derives candela from two stated targets (~3×
+ambient at 6 m, ~0.3× at 20 m) and the test checks both with `candelaToIlluminance`. The end of the
+range is left to the light's own window instead of being cut to zero at 26 m, which would pop as you
+drive past a sign.
+
+One thing checked and found **not** broken, worth recording because it looked suspicious: the
+settings screen's Exposure slider writes `renderer.toneMappingExposure`, which seemed wrong given
+`renderer.toneMapping = NoToneMapping`. It is fine — three's `toneMappingExposure` is a
+`RendererReferenceNode`, read from the renderer rather than gated by the mapping, so the slider is
+live.
+
+`test/look.spec.ts` adds 17 tests. Suite: **310**. Unverifiable from here, and only the player can
+say: whether the result is actually the look that was wanted — sky brightness, how hot the neon is,
+whether reflections now read as wet paint.

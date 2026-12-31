@@ -15,6 +15,7 @@
 import * as THREE from 'three/webgpu';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { srgbTriplet } from './color.ts';
 import type { CarSpec } from '../core/specTable.ts';
 import type { CarState } from '../core/physics.ts';
 
@@ -229,7 +230,8 @@ export function proxyCar(spec: CarSpec): RiggedCar {
   root.matrixAutoUpdate = false;
   const L = spec.dims.lengthMm / 1000, W = spec.dims.widthMm / 1000, H = spec.dims.heightMm / 1000;
   const paint = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(...spec.paint[0][1]), roughness: 0.28, metalness: 0.7,
+    // design-space sRGB triplet, not linear — see render/color.ts
+    color: srgbTriplet(spec.paint[0][1]), roughness: 0.28, metalness: 0.7, envMapIntensity: 1.4,
   });
   const shell = new THREE.Mesh(new THREE.BoxGeometry(W * 0.92, H * 0.62, L * 0.94), paint);
   shell.position.y = H * 0.42;
@@ -237,14 +239,14 @@ export function proxyCar(spec: CarSpec): RiggedCar {
   root.add(shell);
   const glass = new THREE.Mesh(
     new THREE.BoxGeometry(W * 0.78, H * 0.4, L * 0.42),
-    new THREE.MeshStandardMaterial({ color: 0x0a0f18, roughness: 0.1, metalness: 0.9 }),
+    new THREE.MeshStandardMaterial({ color: 0x0a0f18, roughness: 0.1, metalness: 0.9, envMapIntensity: 1.6 }),
   );
   glass.position.set(0, H * 0.82, -L * 0.04);
   root.add(glass);
   // a neon underbar so the proxy still demonstrates the emissive → bloom MRT path
   const neon = new THREE.Mesh(
     new THREE.BoxGeometry(W * 0.95, 0.04, L * 0.8),
-    new THREE.MeshStandardMaterial({ color: 0x000000, emissive: new THREE.Color(...spec.paint[0][1]), emissiveIntensity: 3 }),
+    new THREE.MeshStandardMaterial({ color: 0x000000, emissive: srgbTriplet(spec.paint[0][1]), emissiveIntensity: 3 }),
   );
   neon.position.y = 0.06;
   root.add(neon);

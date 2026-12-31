@@ -28,6 +28,8 @@ import { createHud } from './ui/hud.ts';
 import { createDiag } from './ui/diag.ts';
 import { createCarAudio } from './game/audio.ts';
 import { browserStore, createRecords } from './game/records.ts';
+import { srgbTriplet } from './render/color.ts';
+import { applyNightEnvironment } from './render/env.ts';
 import { createRivalAI, rivalRoster } from './game/rivals.ts';
 import { addEntry, createRace, results } from './game/race.ts';
 import { bodyOf, resolveField, writeBack } from './game/contacts.ts';
@@ -82,6 +84,11 @@ async function boot() {
   const renderer = createNightRenderer(canvas, tier, scene);
   setStatus('Waiting for the GPU…');
   await renderer.ready;               // three will not render until the backend is initialised
+  // Car paint is 0.7 metal and the glass is 0.9, and a metal in three is nothing but a reflection:
+  // with no environment those surfaces have nothing to reflect and the cars read as flat black
+  // shapes at night no matter what lights are in the scene. PMREM needs the backend to be up, so
+  // this sits after the await and degrades to a warning if a driver cannot produce one.
+  applyNightEnvironment(renderer.renderer, scene, 1, (m) => diag.warn(m));
   renderer.onDegrade((reason) => {
     diag.warn(`Post-processing is disabled on this driver, so the picture is ungraded.\n${reason}`);
   });
@@ -603,7 +610,9 @@ function applyTimeOfDay(rig: { moon: import('three/webgpu').DirectionalLight; am
 /** instanced emissive pylons along the barrier line — cheap, and the single best speed cue */
 function addRoadsideNeon(scene: Scene, track: TestTrack): NeonAnchor[] {
   const geo = new BoxGeometry(0.22, 2.6, 0.22);
-  const mat = new MeshStandardMaterial({ color: 0x05070d, emissive: new Color(0.05, 0.6, 1.0), emissiveIntensity: 4.2 });
+  // the palette below is design-space sRGB, so it goes through srgbTriplet — the material default
+  // here used to be a raw triplet, i.e. a cyan at 2x its intended brightness
+  const mat = new MeshStandardMaterial({ color: 0x05070d, emissive: srgbTriplet([0.05, 0.6, 1.0]), emissiveIntensity: 4.2 });
   const count = Math.floor(track.pts.length / 6) * 2;
   const mesh = new InstancedMesh(geo, mat, count);
   mesh.name = 'neonPylons';
@@ -621,7 +630,7 @@ function addRoadsideNeon(scene: Scene, track: TestTrack): NeonAnchor[] {
       t.updateMatrix();
       mesh.setMatrixAt(i, t.matrix);
       const c = palette[(Math.floor(k / 6) + (side > 0 ? 0 : 2)) % palette.length];
-      mesh.setColorAt(i, new Color(...c));
+      mesh.setColorAt(i, srgbTriplet(c));
       anchors.push({ x: t.position.x, z: t.position.z, r: c[0], g: c[1], b: c[2] });
       i++;
     }

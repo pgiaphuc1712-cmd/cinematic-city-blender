@@ -16,7 +16,7 @@
  */
 import {
   AdditiveBlending, BufferAttribute, BufferGeometry, Color, Points, PointsMaterial,
-  type PointLight, Scene, Vector3,
+  SRGBColorSpace, type PointLight, Scene, Vector3,
 } from 'three/webgpu';
 import { PointLight as PointLightCtor } from 'three/webgpu';
 import { WEATHER, type WeatherId } from '../game/weather.ts';
@@ -218,6 +218,30 @@ export function createWeatherFx(scene: Scene): WeatherFx {
  */
 export interface NeonAnchor { x: number; z: number; r: number; g: number; b: number }
 
+/**
+ * Candela for a pooled neon light `dist` metres from the car.
+ *
+ * Point lights have been measured in candela since three r155, which makes this arithmetic rather
+ * than taste: illuminance falls off as 1/d^decay, and the `* 9` this replaces delivered about a
+ * quarter of what the same picture needs — at 8 m with decay 1.7 it contributed 0.26 against a
+ * hemisphere ambient of 0.55, so the neon was never the thing lighting the wet tarmac, it was a
+ * rounding error. `NEON_PEAK_CD` is set from the two targets that matter:
+ *
+ *   at  6 m  ~3x the moonlight ambient   the pool you are driving through
+ *   at 20 m  ~0.3x ambient               a tint, still legible as colour
+ *
+ * The end of the range is left to the light's own range window rather than cut to zero here: a
+ * hard cutoff at 26 m would pop as the car drives past a sign.
+ */
+export const NEON_PEAK_CD = 39;
+export function neonPoolIntensity(dist: number, peakCd = NEON_PEAK_CD, reach = 60): number {
+  return Math.max(0, 1 - Math.max(0, dist) / reach) * peakCd;
+}
+/** Illuminance a candela value produces at `d` — exposed so the targets above are testable. */
+export function candelaToIlluminance(cd: number, d: number, decay = 1.7): number {
+  return cd / Math.max(0.5, d) ** decay;
+}
+
 export interface NeonLightPool {
   setCount(n: number): void;
   /** nearest-anchor search is throttled to ~20 Hz; positions are interpolated between searches */
@@ -288,12 +312,13 @@ export function createNeonLightPool(scene: Scene, anchors: NeonAnchor[], ceiling
         const a = anchors[pick.i];
         if (p.anchor !== pick.i) {
           p.anchor = pick.i;
-          p.light.color.setRGB(a.r, a.g, a.b);
+          // design-space sRGB from the anchor table, see render/color.ts
+          p.light.color.setRGB(a.r, a.g, a.b, SRGBColorSpace);
         }
         p.light.position.set(a.x, 1.5, a.z);
         // falloff by distance so a sign 50 m away does not look like it is next to the car
         const d = Math.hypot(a.x - px, a.z - pz);
-        p.light.intensity = Math.max(0, 1 - d / 60) * 9;
+        p.light.intensity = neonPoolIntensity(d);
         p.px = a.x; p.pz = a.z;
       }
       void dirZ;
