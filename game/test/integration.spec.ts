@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest';
 import { CARS, CAR_IDS } from '../src/core/cars.ts';
 import { Vehicle, FIXED_DT } from '../src/core/physics.ts';
 import { buildTestTrack, followIndex } from '../src/core/track.ts';
-import { createRivalAI, rivalRoster } from '../src/game/rivals.ts';
+import { createRivalAI, makeRivalProfile, rivalRoster } from '../src/game/rivals.ts';
 import { addEntry, createRace } from '../src/game/race.ts';
 import { bodyOf, resolveField, writeBack } from '../src/game/contacts.ts';
 
@@ -33,12 +33,14 @@ function buildRace(laps: number, rivalCount: number, playerSkill = 0.8) {
   const sim = new Vehicle(spec);
   sim.reset(p0.x, p0.z, Math.atan2(p0.dirX, p0.dirZ), p0.y + spec.gearing.wheelRadiusM + 0.2);
   addEntry(race, 'player', spec.name);
+  // the "player" of this harness is driven by the same controller, so it needs a real profile
   const playerAI = createRivalAI(track, spec,
-    { id: 'player', name: 'Player', carId: 'vesper', skill: playerSkill, line: -0.15 }, 4242);
+    { ...makeRivalProfile('vesper', 'Player', 'racer', -0.15), id: 'player', skill: playerSkill }, 4242);
 
   const profiles = rivalRoster(
     CAR_IDS.filter((c) => c !== 'vesper'),
-    Object.fromEntries(CAR_IDS.map((c) => [c, CARS[c].name])), rivalCount);
+    Object.fromEntries(CAR_IDS.map((c) => [c, CARS[c].name])), rivalCount,
+    Object.fromEntries(CAR_IDS.map((c) => [c, { paint: CARS[c].paint }])) as never);
   const field = profiles.map((profile, i) => {
     const rs = CARS[profile.carId];
     const slotIdx = (gridFrom + (i + 1) * 10) % nPts;

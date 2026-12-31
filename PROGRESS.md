@@ -398,3 +398,76 @@ the preceding space**, not a plus sign — the guard I had just written could ne
 the same file had a second instance of the class: spreading two strings with `[...hud, ...menu]`
 yields an array of single characters, so the duplicate-id scan saw broken text, found zero ids, and
 was about to pass by measuring nothing. It now asserts it found ids.
+
+---
+
+## Rival personalities and traffic awareness
+
+*Archetypes and their numbers are our design; none of this is sourced.*
+
+### Four characters, not four parameter jitters
+Before this, a rival's "personality" was a skill number, a line offset, and a per-car
+skill scalar — every rival braked to the same budget and drove the same width of line,
+so a field of four was a field of one with noise on top. An `ARCHETYPES` table now
+gives each one five independent dials (skill, nerve, aggression, consistency, line),
+and the roster assigns one archetype per slot, so a race contains a driver who is
+precise, one who is brave, one who is sloppy and fast, and one who is learning.
+
+Where each dial actually reaches into the model, which is the part worth writing down:
+
+| dial | what it changes |
+|---|---|
+| `skill` | corner-entry braking budget |
+| `nerve` | how much lateral load is allowed through the corner, clamped to 0.6…1.3 — brave cars carry speed, cautious ones lift and re-apply |
+| `consistency` | how often the brake budget is misjudged |
+| `line` | preferred track offset, held per corner |
+| `aggression` | how small a gap is enough to commit to a pass |
+
+`nerve` was the one that mattered. Speed profiles previously had a single `brakeBudget`
+for the whole field, so "aggressive" was a label attached to a car that drove exactly
+like the other ones.
+
+### What the rivals can now see
+`rivalRoster` had been given a `specs.paint` argument it never read, and the minimap
+drew every rival in the same colour as the player. Each rival now gets a hex derived
+from its own car's paint swatch (luminance lifted so dark liveries stay readable as a
+2-D dot) and the minimap uses it. Four rivals now read as four rivals.
+
+### Traffic: the honest version
+Every rival's step takes the positions of every other car in the race. From those, in
+the pursuer's own frame (`relativeOf`: `ahead` along the heading, `across` positive to
+the driver's left), it picks the nearest car in a 3.4 m corridor and decides to lift,
+and to commit to a side, using a time-to-collision on the closing rate. Commitment is
+gated by aggression — a cautious driver needs the gap to be open much longer before
+diving. A `lineMistake` term moves a low-consistency rival off the apex for the whole
+duration of a corner (held per corner, not per frame) so it reads as a driver who
+overshoots, not as a car with a wobble.
+
+**Two wrong claims I wrote down, then measured and threw away.**
+
+1. *"A blind rival never completes a pass."* It does. Passing is decided by raw pace;
+   a rival with the traffic argument omitted passed the same backmarker in 13.9 s
+   anyway. The assertion would have been a lie that still went green.
+2. *"The pass-side decision works."* It was dead code: the aim point was computed
+   earlier in the step, so `lastSide` was written and never read. A sighted and a blind
+   rival passed at the same 3.5 s with the same contact count, and only the lift signal
+   had ever been live.
+
+Fixing that exposed a third bug, caught only because contact was measured instead of
+assumed. `relativeOf`'s `across` is positive to the car's **left**, but a centreline
+point's `n` is the track's **right** (the same reason the corner bias is `-sign(w)`).
+The first working version therefore swung the chaser *into* the car it was passing:
+**752 frames of hull overlap, worse than the blind rival's 445**, and no pass at all.
+With the sign corrected, and with the chosen side held for a 2.5 s pass window instead
+of being recomputed every frame (the per-frame version dithered: lift → gap opens →
+decision clears → dive, and the car sat one grid index behind for 20 s), a sighted
+rival now makes **301 overlap frames against 445** and passes in **12.6 s against
+13.9 s**. That is the committed test.
+
+A 150 s four-rival simulation now shows 265 running-order changes and 17 lead changes
+across two different cars on the front — the previous version of this file recorded
+177 order changes before traffic awareness, and the field was less predictable rather
+than more, which is what rivals with different characters should do.
+
+`test/personality.spec.ts` adds 14 tests, including the sighted/blind comparison run
+through the same contact solver the race uses. Suite: **276**.

@@ -100,6 +100,7 @@ async function boot() {
     CAR_IDS.filter((c) => c !== carId),
     Object.fromEntries(CAR_IDS.map((c) => [c, CARS[c].name])),
     3,
+    Object.fromEntries(CAR_IDS.map((c) => [c, { paint: CARS[c].paint }])),
   );
   const field = profiles.map((profile, i) => {
     const rs = CARS[profile.carId];
@@ -342,9 +343,16 @@ async function boot() {
       // and the camera ease out while the player's own car keeps answering at full rate.
       const wdt = FIXED_DT * (1 - 0.72 * s0.timeCut);
       for (const r of field) {
-        r.sim.step(race.locked
+        // The rest of the field, in the form the controller can reason about. Built ONCE per step for
+      // everyone: a rival that cannot see the others treats them as air, accelerates into their rear
+      // bumper, and the contact solver leaves the pair grinding nose to tail.
+      const traffic = [
+        { id: 'player', x: sim.s.x, z: sim.s.z, yaw: sim.s.yaw, speed: sim.s.speed },
+        ...field.map((f) => ({ id: f.profile.id, x: f.sim.s.x, z: f.sim.s.z, yaw: f.sim.s.yaw, speed: f.sim.s.speed })),
+      ];
+      r.sim.step(race.locked
           ? { throttle: 0, brake: 0, steer: 0, handbrake: 1, boost: false, timeCut: false }
-          : r.ai.step(r.sim.s, wdt), wdt, {
+          : r.ai.step(r.sim.s, wdt, traffic), wdt, {
           ground: worldGround, walls: worldWalls,
           wetness: WEATHER[app.weather].wetness, wind: WEATHER[app.weather].wind,
         });
@@ -414,6 +422,7 @@ async function boot() {
       ...field.map((r) => ({
         x: r.sim.s.x, z: r.sim.s.z, yaw: r.sim.s.yaw,
         lapped: me.lap - (race.entries.find((e) => e.id === r.profile.id)?.lap ?? 0) > 0,
+        color: r.profile.color,
       })),
     ]);
 
