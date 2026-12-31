@@ -135,6 +135,8 @@ describe('facades are keyed to the archetype', () => {
     expect(view).toMatch(/facadeColour\(b\[i\]\.kind/);
     expect(view).toMatch(/setRGB\(r, g, bl, LinearSRGBColorSpace\)/);
     expect(view).toMatch(/roughness: BRICK_ROUGHNESS/);
+    expect(view).toMatch(/road: ASPHALT\.ramp\[1\]\.rgb/);
+    expect(view).not.toMatch(/road: 0x2b303c/);
     expect(view).not.toMatch(/color: 0x161b26/);
   });
 });

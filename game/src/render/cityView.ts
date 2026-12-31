@@ -15,11 +15,23 @@ import { surfaceAt, terrainHeight, type City } from '../core/world.ts';
 
 /** ground colour per surface kind — the wedges must read differently at night */
 const SURFACE_TINT: Record<string, number> = {
-  road: 0x2b303c, grass: 0x1c2a1e, salt: 0x37342d, sand: 0x3d3226,
+  grass: 0x1c2a1e, salt: 0x37342d, sand: 0x3d3226,
   pave: 0x242a35, rock: 0x2a2f3a, grid: 0x232833, kerb: 0x2e3440,
 };
 
-import { BRICK_ROUGHNESS, facadeColour } from '../core/manhattan.ts';
+/**
+ * Surfaces whose albedo comes from `source/lib/mats/base.py` instead of being authored here. The
+ * values are already LINEAR scene-referred, so they are used directly rather than through
+ * `setHex`, which would treat them as sRGB.
+ *
+ * Road albedo is lighting-independent, so the daylight ramp stop is the right value at midnight
+ * too: how bright the tarmac looks is the grade's job, not the material's.
+ */
+const SOURCED_LINEAR_TINT: Record<string, readonly number[]> = {
+  road: ASPHALT.ramp[1].rgb,        // the .42 stop — the tone a worn traffic lane reads as
+};
+
+import { ASPHALT, BRICK_ROUGHNESS, facadeColour } from '../core/manhattan.ts';
 
 export interface NeonAnchor { x: number; z: number; r: number; g: number; b: number }
 
@@ -60,9 +72,14 @@ export function buildTerrainMesh(
       const y = terrainHeight(x, z, d);
       const k = (iz * n + ix) * 3;
       pos[k] = x; pos[k + 1] = y; pos[k + 2] = z;
-      tint.setHex(SURFACE_TINT[surfaceAt(x, z, d)] ?? 0x2a2f3a);
+      const src = SOURCED_LINEAR_TINT[surfaceAt(x, z, d)];
       const lift = MathUtils.clamp(0.6 + y / 260, 0.45, 1.7);
-      col[k] = tint.r * lift; col[k + 1] = tint.g * lift; col[k + 2] = tint.b * lift;
+      if (src) {
+        col[k] = src[0] * lift; col[k + 1] = src[1] * lift; col[k + 2] = src[2] * lift;
+      } else {
+        tint.setHex(SURFACE_TINT[surfaceAt(x, z, d)] ?? 0x2a2f3a);
+        col[k] = tint.r * lift; col[k + 1] = tint.g * lift; col[k + 2] = tint.b * lift;
+      }
     }
   }
   let t = 0;
