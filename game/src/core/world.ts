@@ -13,6 +13,7 @@
  */
 
 import type { GroundSample, SurfaceInfo, SurfaceKind } from './types.ts';
+import { manhattanLots, type ManhattanLot } from './manhattan.ts';
 
 /** prototype `Xn` — the sector width in radians */
 export const SECTOR_RAD = Math.PI / 4;
@@ -368,6 +369,8 @@ export interface Building {
   h: number;
   yaw: number;
   district: number;
+  /** archetype key from core/manhattan.ts, so the renderer can pick a facade per style */
+  kind?: string;
   /** linear-ish neon tint for the facade band and the pooled light */
   r: number; g: number; b: number;
 }
@@ -376,6 +379,21 @@ export interface City {
   buildings: Building[];
   /** deterministic from `seed`: the same map on every machine */
   colliders: ColliderWorld;
+}
+
+/**
+ * Expand a Manhattan lot into stacked boxes: the street wall first, then each setback tier as a
+ * narrower box topping out higher. Only the street wall needs a collider — every tier above it sits
+ * inside the footprint below, so the box already registered is what stops a car.
+ */
+export function tiersOf(lot: ManhattanLot): Array<{ hx: number; hz: number; h: number; z: number }> {
+  return lot.tiers.map(([sc, topFrac]) => ({
+    hx: lot.hx * sc,
+    hz: lot.hz * sc,
+    h: lot.h * topFrac,
+    // set back from the street wall rather than centred, so the setback reads from the pavement
+    z: lot.z + (1 - sc) * lot.hz * 0.34,
+  }));
 }
 
 /** district neon palettes — one character per wedge so you can tell where you are at night */
@@ -416,6 +434,11 @@ export function buildCity(opts: {
   /** keep-out half-width around the racing line, per point: (x,z) → required clearance */
   clearance: (x: number, z: number) => number;
   rng?: (s: number) => number;
+  /**
+   * `manhattan` lays Midtown's avenues-and-streets grid with the brief's building archetypes;
+   * `sprawl` is the older generic block scatter, kept because it is a cheaper field of boxes.
+   */
+  mode?: 'manhattan' | 'sprawl';
 }): City {
   const cell = opts.cell ?? 78;
   const radius = opts.radius ?? 1750;
@@ -423,6 +446,30 @@ export function buildCity(opts: {
   const rand = hashRng(seed);
   const buildings: Building[] = [];
   const colliders = new ColliderWorld();
+
+  if ((opts.mode ?? 'manhattan') === 'manhattan') {
+    for (const lot of manhattanLots({ seed, radius, clearance: opts.clearance })) {
+      const district = districtAt(lot.x, lot.z);
+      const tint = PALETTE[district % PALETTE.length];
+      const jitter = 0.72 + rand() * 0.45;
+      const tiers = tiersOf(lot);
+      for (const tier of tiers) {
+        buildings.push({
+          x: lot.x, z: tier.z, hx: tier.hx, hz: tier.hz, h: tier.h, yaw: 0, district,
+          kind: lot.kind,
+          r: tint[0] * jitter, g: tint[1] * jitter, b: tint[2] * jitter,
+        });
+        // One collider per tier, each with the top of the box it draws. Colliding a stepped block as
+        // if it were a single box up to its parapet would stop a car in mid-air over the setback, and
+        // a car that lands on a roof has to find that roof, not a phantom one above it.
+        colliders.insert({
+          x: lot.x, z: tier.z, bot: -1, top: tier.h,
+          hx: tier.hx, hz: tier.hz, cs: 1, sn: 0, tag: `b${buildings.length - 1}`,
+        });
+      }
+    }
+    return { buildings, colliders };
+  }
 
   for (let gx = -radius; gx <= radius; gx += cell) {
     for (let gz = -radius; gz <= radius; gz += cell) {

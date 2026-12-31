@@ -4,6 +4,11 @@
  * maths against geometry that can be worked out by hand.
  */
 import { describe, expect, it } from 'vitest';
+/** core/manhattan.ts archetypes that are one box from the pavement to the parapet */
+// One box, pavement to parapet. A billboard is deliberately NOT in here: it is a screen bolted to a
+// taller block, so "above the board" really is inside the building behind it and a hit is correct.
+const SINGLE_TIER = new Set(['slab', 'curtain', 'retail', 'warehouse', 'kiosk']);
+
 import {
   AUTHORED_SURFACE, ColliderWorld, DISTRICT_SURFACES, SECTORS, buildCity, districtAt,
   districtWeights, surfaceAt, surfaceInfo, terrainHeight,
@@ -285,15 +290,22 @@ describe('the city', () => {
   });
 
   it('registers every building as a collider you can actually crash into', () => {
-    const city = buildCity({ clearance: () => 0, radius: 400, cell: 80 });
+    const city = buildCity({ clearance: () => 0, radius: 900, cell: 80 });
     expect(city.buildings.length).toBeGreaterThan(5);
     for (const bld of city.buildings.slice(0, 20)) {
       const h = city.colliders.probe(bld.x + bld.hx + 0.4, bld.z, 2, 0.6);
       expect(h.depth, 'just inside the wall').toBeGreaterThan(0);
       expect(h.hit?.tag).toMatch(/^b\d+$/);
-      // and a car on the roof of a low block is above its top
+    }
+
+    // A car that lands on a roof has to find THAT roof. This only has a definite answer for blocks
+    // that are one box from pavement to parapet: on a stepped block the next tier really does rise
+    // behind, so "above this roof" there is still building and a hit is correct.
+    const singleTier = city.buildings.filter((b) => SINGLE_TIER.has(b.kind ?? ''));
+    expect(singleTier.length).toBeGreaterThan(20);
+    for (const bld of singleTier.slice(0, 40)) {
       const above = city.colliders.probe(bld.x, bld.z, bld.h + 3, 0.6);
-      expect(above.depth).toBe(0);
+      expect(above.depth, `roof of ${bld.kind} at ${bld.h.toFixed(1)} m`).toBe(0);
     }
   });
 });

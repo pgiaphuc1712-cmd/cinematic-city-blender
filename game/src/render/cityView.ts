@@ -9,7 +9,7 @@
  */
 import {
   BoxGeometry, BufferAttribute, BufferGeometry, Color, InstancedMesh, MathUtils, Mesh,
-  MeshStandardMaterial, Object3D, Scene,
+  LinearSRGBColorSpace, MeshStandardMaterial, Object3D, Scene,
 } from 'three/webgpu';
 import { surfaceAt, terrainHeight, type City } from '../core/world.ts';
 
@@ -18,6 +18,8 @@ const SURFACE_TINT: Record<string, number> = {
   road: 0x2b303c, grass: 0x1c2a1e, salt: 0x37342d, sand: 0x3d3226,
   pave: 0x242a35, rock: 0x2a2f3a, grid: 0x232833, kerb: 0x2e3440,
 };
+
+import { BRICK_ROUGHNESS, facadeColour } from '../core/manhattan.ts';
 
 export interface NeonAnchor { x: number; z: number; r: number; g: number; b: number }
 
@@ -93,10 +95,22 @@ export function buildCityView(city: City, scene: Scene): CityView {
 
   const shell = new InstancedMesh(
     boxGeo,
-    new MeshStandardMaterial({ color: 0x161b26, roughness: 0.74, metalness: 0.12 }),
+    // Roughness is the source material's, not a guess: `bricks()` finishes at `.84 + d*.1`.
+    new MeshStandardMaterial({ color: 0xffffff, roughness: BRICK_ROUGHNESS, metalness: 0.12 }),
     Math.max(1, b.length),
   );
   shell.name = 'city.blocks';
+
+  // Per-building masonry from `source/lib/mats/base.py`. One shared material meant all ~1,500
+  // instanced blocks were the same flat blue-grey; a brick ramp has five stops precisely so that a
+  // street is not one colour. These are LINEAR scene-referred values, so they go in with
+  // LinearSRGBColorSpace — converting them as if they were sRGB would brighten every facade.
+  for (let i = 0; i < b.length; i++) {
+    const v = ((i * 2654435761) % 1000) / 1000;
+    const [r, g, bl] = facadeColour(b[i].kind ?? '', v);
+    shell.setColorAt(i, new Color().setRGB(r, g, bl, LinearSRGBColorSpace));
+  }
+  if (shell.instanceColor) shell.instanceColor.needsUpdate = true;
   shell.castShadow = true;
   shell.receiveShadow = true;
 
