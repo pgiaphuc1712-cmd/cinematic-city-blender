@@ -12,3 +12,11 @@ source/delivery/
 source/refs/
 *.npz
 !source/pipeline/cams.npz
+
+# Local working data — never commit the user's original car files or unpacked copies
+/google_drive/
+/assets_raw/
+/car_extract/
+/car_spec/
+/tools/
+/game/node_modules/

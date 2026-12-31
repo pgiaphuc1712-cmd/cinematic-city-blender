@@ -1,0 +1,125 @@
+# PROGRESS.md
+
+Branch: `arena/43b05a39-cinematic-city-blender` (from `e507bb439a4e7f8b549265dad5738ed6b8b5b3d0`)
+Updated: **2026-12-31**
+
+---
+
+## PHASE 1 — COMPLETE ✅ · **awaiting your approval to start Phase 2**
+
+### Done
+
+**Car analysis**
+- Located the "Car Design Studio" material: it is **not** on this filesystem, it lives in
+  Google Drive (`Car Design Studio — Project Archives`, id `1eUMU-6Cha8-KhalM_wyTPZ2mrmoVPri6`).
+- Downloaded **all 19 files** as read-only working copies (17 car archives ≈ 460 MB,
+  `00 - Collection Guide.pdf`, `nine-districts.html`, `regalia_grand_tour.html`) via the
+  Drive connector. Reels folder inventoried (10 + 5 MP4s) — not downloaded, listed only.
+- Verified integrity: **16/17 archives pass their own `sha256sum -c`**; `Forma-P16-Archive.zip`
+  ships no checksum file → passed a full `unzip -t` CRC test instead.
+- Unpacked all 17 archives and **all 16 nested `*-Source.zip`** archives.
+- **Parsed all 17 `.glb` files** to measure model condition (triangles, meshes, nodes,
+  materials, textures, normals/UVs, wheel roots, named lamps, interior nodes, animation
+  clips). Results in `CARS.md`.
+- Extracted text from all `README.txt`, `metrics.json`, `layout.html` spec panels, blueprint
+  SVGs and 17 Studio HTMLs (after stripping embedded data URIs) hunting power/torque/
+  redline/gearing/weight. **Found none — see the key finding below.**
+- Wrote **`CARS.md`**: 11 profiles × 12 requested fields, with every derived figure tagged
+  `[ESTIMATE]` + method, 2 data conflicts flagged, missing fields marked ❓, and 5 open
+  questions for you.
+
+**Key finding (the important one)**
+- Your 17 archives hold **models, dimensions, aero features, rigs, animations and model
+  condition** — but **no power, torque, redline, gear ratios or kerb weight anywhere**.
+  Confirmed by exhaustive search: all READMEs, all `metrics.json`, all 17 blueprint PDFs
+  (pure vector, zero extractable text), all 17 Studio HTMLs (0 hits for kW/PS/bhp/hp/Nm/
+  kerb/redline in visible text), all source `.py`/`.js`.
+- The performance spec table **does exist** in **`nine-districts.html`** — your own browser
+  racer in `Car Design Studio — Games`, with per-car `vmax/acc/pow/grip/aero/brake/off/
+  stiff/travel/gears/snd/assist`, a 120 Hz integrator, 9 procedural districts, weather,
+  time, HUD/minimap, 9 events, a per-engine synth audio engine, per-car LOD meshsets and
+  9 embedded music tracks. It covers **9 of 11 cars**; **Tidewater 63 and Tamarack 62 have
+  no performance data in any file.** Extracted and documented in full.
+
+**Setup / environment**
+- Hardware + OS checked before designing anything: Debian 12, **2 vCPU**, **3.8 GB RAM**,
+  **no GPU**, no Blender, Node 22.22.3, Python 3.11.2. Network allowlist means
+  `*.googleapis.com` / `drive.google.com` are TLS-blocked (hence the connector) and
+  blender.org is unreachable. All consequences and mitigations written in `RESEARCH.md §8`.
+- **No engine switch** — staying on your specified TypeScript + Three.js WebGPU; recorded
+  why Armory isn't better for a browser-first WebGPU target.
+
+**Research** (>10 min of browsing; 25+ sources across 6 pillars)
+- NFS Carbon from 7 sources: camera, speed stack, handling exaggeration, drift as a separate
+  physics mode, wingman (incl. its documented weaknesses), Speedbreaker economy, canyon
+  duels, turf progression. Plus Underground 2's night/wet/neon + cat's-eyes + dynamic weather,
+  Forza/GT/AC loop-bank audio, Swink/Nijman game-feel rules.
+- Racing AI: Black Rock's **rejection** of rubber-banding in Pure + race-script alternative;
+  the 0.9–1.05 speed-only safe parameterisation; 4 humanising behaviours; full-grid profiling.
+- Three.js WebGPU reality (r186–r188): `EffectComposer` doesn't work; `RenderPipeline` + TSL
+  nodes; `ShaderMaterial`/`onBeforeCompile` are WebGL-only; r188 removed 5 passes; MRT gives
+  clean selective bloom **and** the velocity buffer for per-object motion blur.
+- Wrote **`RESEARCH.md`** with sources and a per-feature feasibility verdict table
+  (native / approximated + method), plus a "what I couldn't access" section.
+
+**Tools & skills**
+- Evaluated 15+ candidates **with licences verified via the GitHub API**; adopted / rejected
+  each with a reason. Notable: **`blosm` rejected — no licence file detectable**;
+  `mcp-for-blender` is GPL-3.0 (dev-tool only, ask first); the AI 3D generators (PartCrafter,
+  TripoSG, TRELLIS.2, Kandinsky3D) aren't needed since your cars are already authored.
+- Found the **augmentclaude.com Racing Game Power Pack** (11 Apache-2.0 skills, browser
+  racing) — best fit of anything on your starting list.
+- **Nothing paid.** `CREDITS.md` written.
+
+**Plan**
+- `PLAN.md` (6 phases, each ending in a tested build), `CHECKLIST.md` (**116 measurable
+  acceptance tests**: 15 for Phase 1 marked WORKING, 93 pre-written for Phases 2–6, 8
+  standing gates — each tagged with its verification level `[T]/[B]/[H]/[E]`),
+  `CREDITS.md`, `PROGRESS.md`.
+- Repo hygiene: `.gitignore` extended so `google_drive/`, `car_extract/`, `car_spec/`,
+  `assets_raw/`, `game/node_modules/` never enter git. **No original touched.**
+
+---
+
+## Next step — **blocked on your approval** (your rule: Phase 1 ends by waiting)
+
+Start **Phase 2** once you answer the 5 questions at the end of `CARS.md`. The exact first
+task, for a new session or for me right after approval:
+
+1. `npm create vite@latest game -- --template vanilla-ts`, strict `tsconfig`, single
+   `three/webgpu` import path (never mix `three` and `three/webgpu` — silent render failure).
+2. Write `game/src/physics/spec.ts` containing the 9 extracted car specs **verbatim** + the
+   2 missing cars marked `SPEC_SOURCE_MISSING`, with unit tests asserting
+   `vmax → km/h` and the gold/silver/bronze threshold formulas reproduce your prototype.
+3. Port the integrator from `car_spec/nd/game.js` (saved working copy of your prototype's
+   game code) into `game/src/physics/car.ts` as typed code, `vs = 1/120`.
+4. Import **Vesper K-04 II** GLB via the new asset CLI; greybox track; 4 cameras; the
+   `v8` synth voice.
+
+---
+
+## Known issues / open items
+
+| # | Item | Status |
+|---|---|---|
+| 1 | **No power/torque/redline/gearing/weight in your 17 archives** — only in `nine-districts.html` | ⚠️ Reported; needs your answer |
+| 2 | **Tidewater 63 & Tamarack 62 have no performance data at all** (absent from your prototype too) | ⚠️ Needs your answer |
+| 3 | **Lumen conflict:** model is inline-6 (`I6 head/header`, six needle sweeps) but tagged `snd:"v6"` | ⚠️ Needs your answer |
+| 4 | **Forma conflict:** blueprints say **hybrid V6**, game table says `snd:"v8"` | ⚠️ Needs your answer |
+| 5 | **Tamarack 62 has no `Wheel_*` nodes** — wheel hierarchy must be resolved before rigging | Open, Phase 5 |
+| 6 | **No GPU here** → cannot measure real fps or WebGPU behaviour; 60fps@1080p High unverified until you run the benchmark | ⚠️ Structural |
+| 7 | **16 `.blend` files unopened** (no Blender) → subdivision/packed-texture/curve extras not yet inspected; model condition came from the authored GLB, which is authoritative for geometry but not Blender-only content | Open, Phase 2 |
+| 8 | Vane, Noctis II/III, Sola I/II, Aeris I, Forma I, Tidewater, Tamarack: **overall W×H not individually transcribed** from their blueprint sheets (only Vesper/Aeris II/Lumen II/Strata II/Forma II/Regalia/Tamarack/Tidewater confirmed in text) | Minor, Phase 2 asset step |
+| 9 | `regalia_grand_tour.html` (30.5 MB) only partially dissected — its camera-choreography system is worth mining in Phase 3 | Open, Phase 3 |
+| 10 | **No gamepad support exists in your prototype** (0 `getGamepads` calls) — Phase 6 item, not a port | Noted |
+| 11 | Audio gap list vs your brief (turbo spool/blow-off, supercharger, limiter tremolo, backfires, shift cuts, nitrous layers, 4 tyre surfaces, doppler, thunder) is real work, not a port | Phase 5 |
+| 12 | `blosm` unlicensed → real-OSM map import unavailable; world is authored procedurally instead | Decided |
+
+---
+
+## Files added this phase
+
+`CARS.md` · `RESEARCH.md` · `PLAN.md` · `CHECKLIST.md` · `CREDITS.md` · `PROGRESS.md`
+(plus the `.gitignore` additions). Working data on disk, uncommitted by design:
+`google_drive/` (19 originals), `car_extract/` (17 archives + 16 source zips unpacked),
+`car_spec/` (extracted text, `nd/game.js`, `nd/assets/` with 9 model blobs + 9 MP3s).
