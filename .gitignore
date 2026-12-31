@@ -12,3 +12,5 @@ source/delivery/
 source/refs/
 *.npz
 !source/pipeline/cams.npz
+
+.venv/
