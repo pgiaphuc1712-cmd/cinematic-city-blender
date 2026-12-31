@@ -262,3 +262,15 @@ html, body {
 
 .rail.collapsed > *:not(:first-child) { display: none; }
 .rail.collapsed { opacity: .45; }
+
+/* PB row: dim until it is beaten, then it lights up for a beat so the lap that earned it reads
+   as the lap that earned it. */
+.pbline{display:flex;align-items:baseline;gap:.5rem;font:600 .74rem var(--font);opacity:.62;letter-spacing:.06em}
+.pbline span{opacity:.6}
+.pbline b{font-variant-numeric:tabular-nums;color:var(--gold,#ffd27a)}
+.pbline small{text-transform:uppercase;letter-spacing:.14em;opacity:.7}
+.pbline.new{opacity:1;animation:pbn .9s ease-out 1}
+@keyframes pbn{0%{transform:translateX(-.35rem) scale(1.14);filter:brightness(2.2)}100%{transform:none;filter:none}}
+
+/* the running lap's gap to the record: green once you are up on it */
+.lapcount small.ahead{color:#79e6a8;text-shadow:0 0 10px rgba(121,230,168,.5)}

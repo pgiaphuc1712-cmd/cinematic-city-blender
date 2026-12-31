@@ -471,3 +471,46 @@ than more, which is what rivals with different characters should do.
 
 `test/personality.spec.ts` adds 14 tests, including the sighted/blind comparison run
 through the same contact solver the race uses. Suite: **276**.
+
+---
+
+## Personal-best records
+
+`src/game/records.ts` + the HUD row and the wiring in `main.ts`.
+
+**Storage is injected, never reached for.** The test environment is `node` with no DOM, and
+`localStorage` *throws on access* in private mode and in some embedded contexts. A module that
+touched `window.localStorage` from inside a lap-completion callback could therefore take the
+whole session down over a bookkeeping feature. So `createRecords(store)` takes a `Store`
+(`getItem`/`setItem`), `browserStore()` wraps `localStorage` in a `try` and returns `null` when
+there is none, and a failed write still leaves the in-memory cache updated — the player keeps
+the record for the run even if it never reaches disk.
+
+**Everything read back is validated, because stored text is untrusted input.** Corrupt JSON, a
+future schema, an HTML error page cached under the key, a lap of 0.01 s from a desynced timer, a
+weather id that no longer exists: all of it is dropped rather than surfaced as a "best lap".
+Parsing keeps the good entries that sit next to the malformed ones.
+
+**A bug the typechecker caught in my own code.** The first version listed the valid conditions
+by hand as five ids. `WeatherId` has eight, so records set in `overcast`, `drizzle`, `downpour`,
+`blizzard` or `nightRain` would have been silently discarded as malformed — a data-loss bug that
+only appeared in half the weathers. It is derived from `WEATHER_IDS` now, the same lesson already
+written down for `cars.ts`: never restate a table's contents next to the table. A test loops over
+every id in `WEATHER_IDS` so this cannot regress quietly.
+
+**What a lap has to earn its way through.** A record is only submitted for a lap that started at
+the line — the first crossing of a fresh boot only starts the clock, otherwise the seconds spent
+loading the scene become a "lap" that can never be beaten. And a lap stops counting as *clean*
+the moment the car touches something or runs off the road for more than 0.4 s (scraping a kerb is
+part of a fast lap; driving the grass is not), with the flag cleared at every lap end, at the
+lights, and on a restart.
+
+**HUD.** A `PB` row in the timing panel, dim by default, flashing once when it is beaten, with
+the conditions the record was set in beside it — chasing a number is meaningless if you cannot
+tell whether it was set on a wet line. While a lap runs, the live lap readout carries the running
+gap (`+0.42` / `-0.31`, green when up on it), which is the only way to know a record is coming
+before you cross the line.
+
+`test/records.spec.ts` adds 17 tests. Both source guards were falsified on purpose (dropping the
+restart reset and the live delta) and both went red, so they are measuring the wiring and not
+their own regexes. Suite: **293**.

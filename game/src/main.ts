@@ -27,6 +27,7 @@ import { createWeatherFx, createNeonLightPool, type NeonAnchor } from './render/
 import { createHud } from './ui/hud.ts';
 import { createDiag } from './ui/diag.ts';
 import { createCarAudio } from './game/audio.ts';
+import { browserStore, createRecords } from './game/records.ts';
 import { createRivalAI, rivalRoster } from './game/rivals.ts';
 import { addEntry, createRace, results } from './game/race.ts';
 import { bodyOf, resolveField, writeBack } from './game/contacts.ts';
@@ -67,6 +68,14 @@ async function boot() {
   const params = new URLSearchParams(location.search);
   const carId = (params.get('car') as typeof CAR_IDS[number]) ?? 'vesper';
   const spec = CARS[carId] ?? CARS.vesper;
+  // Records live outside the renderer: a failed `localStorage` access must not be able to throw
+  // out of a lap-completion callback and take the session with it, so the store is injected and
+  // every read inside is validated (see game/records.ts).
+  const records = createRecords(browserStore());
+  // a lap stops counting as clean the moment you touch a wall or put a wheel down off the road
+  // for a moment — scraping a kerb is part of a fast lap, driving the grass is not
+  let lapClean = true, offRoadFor = 0;
+
   const tier = (params.get('q') as keyof typeof QualityPresets) ?? 'high';
 
   const scene = new Scene();
@@ -145,6 +154,8 @@ async function boot() {
     if (raceStarted || garage.visible) return;      // the countdown never runs behind the garage
     raceStarted = true;
     race.start();
+    lapClean = true; offRoadFor = 0;
+    hud.setBestLap(records.bestOf(carId), false);
   };
   // A URL that already names a car is a deliberate deep link — go straight in. Without one this is
   // a first visit, and the garage IS the title screen.
@@ -203,6 +214,10 @@ async function boot() {
    * the rivals a lap ahead of a car standing on the grid.
    */
   const restartRace = () => {
+    // the record row re-arms to the STORED best, not to the one you just set while stopped on the
+    // grid, and the clean flag is cleared so a restarted lap cannot inherit a wall touch
+    lapClean = true; offRoadFor = 0;
+    hud.setBestLap(records.bestOf(carId), false);
     for (const [id, g] of gridOf) {
       const target = id === 'player' ? sim : field.find((r) => r.profile.id === id)?.sim;
       target?.reset(g.x, g.z, g.yaw, g.y);
@@ -412,8 +427,20 @@ async function boot() {
     if (prog.t < prevT - 0.7) {
       const lap = now / 1000 - lapStart;
       if (lapStart && (bestLap === 0 || lap < bestLap)) bestLap = lap;
+      // The very first crossing only starts the clock: the car is still settling on the grid and
+      // whatever it "did" from the lights to the line is not a lap worth keeping forever.
+      if (lapStart) {
+        const ms = Math.round(lap * 1000);
+        const rec = { ms, at: Date.now(), weather: app.weather, clean: lapClean };
+        const isNew = records.submit(carId, rec);
+        hud.setBestLap(records.bestOf(carId), isNew);
+      }
+      lapClean = true; offRoadFor = 0;
       lapStart = now / 1000;
     }
+    offRoadFor = s.surface.kind === 'road' || s.surface.kind === 'kerb' || s.surface.kind === 'pave'
+      ? 0 : offRoadFor + dt;
+    if (offRoadFor > 0.4 || loudestImpact > 0.05) lapClean = false;
     prevT = prog.t;
 
     // ── visuals ─────────────────────────────────────────────────────────────────────
@@ -489,10 +516,13 @@ async function boot() {
     hudAcc += dt;
     if (hudAcc > 1 / 24) {                    // HUD at 24 Hz: readable, and it cannot cost frames
       hudAcc = 0;
+      const pb = records.bestOf(carId);
       hud.update({
         kmh: s.kmh, rpm: s.rpm, redline: spec.power.rpmRedline, gear: s.gear,
         nitrous: s.nitrous, timeCut: s.timeCut, timeCutCharge: s.timeCutCharge,
         drift: s.drift, slip: Math.abs(s.slipR), offTrack: prog.dist > track.width / 2 + 2.6,
+        // live gap to the record — the number that decides whether this lap is worth finishing
+        toPb: pb && lapStart > 0 ? now / 1000 - lapStart - pb.ms / 1000 : null,
         lap: me.best ?? 0, lapProgress: prog.t, fps: app.fps.v,
         camera: camRig.view, car: spec.name, weather: app.weather,
         position: { p: pos, n: race.entries.length },

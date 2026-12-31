@@ -12,6 +12,8 @@ import { WEATHER, WEATHER_IDS, type WeatherId } from '../game/weather.ts';
 import { CAMERA_VIEWS } from '../game/camera.ts';
 import { SETTING_ROWS, clonePreset, sanitize, type QualityPreset, type SettingRow, TIERS } from '../render/quality.ts';
 
+import type { LapRecord } from '../game/records.ts';
+
 export interface HudData {
   kmh: number; rpm: number; redline: number; gear: number;
   nitrous: number; timeCut: number; timeCutCharge: number;
@@ -32,6 +34,8 @@ export interface HudData {
   phase?: 'grid' | 'countdown' | 'racing' | 'finished';
   /** a car-to-car hit happened this frame */
   contact?: boolean;
+  /** seconds lost against the stored best lap; null when no record exists yet */
+  toPb?: number | null;
   results?: { entry: { name: string; lap: number; best: number | null }; pos: number; gap: string }[] | null;
 }
 
@@ -60,6 +64,12 @@ export interface Hud {
   onAudio(cb: (on: boolean) => void): void;
   /** collapse the settings rail for a clean screen; returns the new state */
   toggleRail(): boolean;
+  /**
+   * Show the stored best lap for the selected car. `isNew` flashes the row — a lap time on its own
+   * never tells the player that a lap mattered, and without this the record would be invisible
+   * until the results screen, by which point the lap that set it is forgotten.
+   */
+  setBestLap(rec: LapRecord | null, isNew: boolean): void;
   setDev(on: boolean): void;
   toast(msg: string, ms?: number): void;
 }
@@ -99,6 +109,7 @@ export function createHud(root = document.body): Hud {
     <div class="lapline"><b id="hud-lap">--:--.---</b><small id="hud-prog"></small></div>
     <div class="posline"><b id="hud-pos">P1</b><small id="hud-gap"></small></div>
     <div class="lapcount"><span id="hud-lapno">LAP 1/3</span><small id="hud-cur">--:--.---</small></div>
+    <div class="pbline" id="hud-pbline"><span>PB</span><b id="hud-pb">--:--.---</b><small id="hud-pbnote"></small></div>
     <div class="cond" id="hud-cond"></div>
     <div class="warn" id="hud-warn"></div>`);
 
@@ -239,7 +250,14 @@ export function createHud(root = document.body): Hud {
       progEl.textContent = `${Math.round(d.lapProgress * 100)}%`;
       warnEl.textContent = d.offTrack ? 'OFF TRACK' : '';
       if (d.lapNumber) lapNoEl.textContent = `LAP ${d.lapNumber}/${d.totalLaps ?? '?'}`;
-      if (d.lapTime !== undefined) curEl.textContent = fmtClock(d.lapTime);
+      if (d.lapTime !== undefined) {
+        // the live gap to the record, so a lap is never just a number ticking — you can see at a
+        // glance whether this lap is the one, which is the whole reason to keep chasing it
+        const d2 = d.toPb;
+        curEl.textContent = fmtClock(d.lapTime)
+          + (d2 === undefined || d2 === null || !Number.isFinite(d2) ? '' : `  ${d2 < 0 ? '-' : '+'}${(Math.abs(d2)).toFixed(2)}`);
+        curEl.classList.toggle('ahead', d2 !== undefined && d2 !== null && d2 < 0);
+      }
       if (d.contact) { flashEl.classList.remove('on'); void flashEl.offsetWidth; flashEl.classList.add('on'); }
       lightsEl.classList.toggle('on', (d.lights ?? -1) >= 0 && d.phase === 'countdown');
       lightsEl.textContent = (d.lights ?? -1) >= 0 && d.phase === 'countdown' ? String(d.lights) : '';
@@ -284,6 +302,13 @@ export function createHud(root = document.body): Hud {
       apply();
     },
     onSelectCar(cb) { q<HTMLSelectElement>('sel-car').addEventListener('change', (e) => cb((e.target as HTMLSelectElement).value)); },
+    setBestLap(rec, isNew) {
+      q<HTMLElement>('hud-pb').textContent = rec ? fmtClock(rec.ms / 1000) : '--:--.---';
+      // the conditions the record was set in, because a wet-line PB is a different number and the
+      // player chasing it deserves to know which one they are chasing
+      q<HTMLElement>('hud-pbnote').textContent = rec ? (isNew ? 'NEW' : rec.weather === 'clear' ? '' : rec.weather) : '';
+      q<HTMLElement>('hud-pbline').classList.toggle('new', isNew);
+    },
     toggleRail() {
       const rail = q('hud-rail');
       const hidden = rail.classList.toggle('collapsed');
