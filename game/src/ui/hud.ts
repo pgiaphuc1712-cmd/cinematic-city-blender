@@ -58,6 +58,8 @@ export interface Hud {
   /** Fires with a full mutated preset whenever the player touches any graphics row. */
   onSettings(cb: (p: QualityPreset) => void): void;
   onAudio(cb: (on: boolean) => void): void;
+  /** collapse the settings rail for a clean screen; returns the new state */
+  toggleRail(): boolean;
   setDev(on: boolean): void;
   toast(msg: string, ms?: number): void;
 }
@@ -103,7 +105,7 @@ export function createHud(root = document.body): Hud {
   // ── bottom-left control legend
   el('hud-keys', 'keys', `
     <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> drive · <kbd>Space</kbd> handbrake</div>
-    <div><kbd>Shift</kbd> nitrous · <kbd>E</kbd> Time Cut · <kbd>C</kbd> camera · <kbd>R</kbd> restart · <kbd>Esc</kbd> pause</div>
+    <div><kbd>Shift</kbd> nitrous · <kbd>E</kbd> Time Cut · <kbd>C</kbd> camera · <kbd>R</kbd> restart · <kbd>Esc</kbd> pause · <kbd>Tab</kbd> settings rail</div>
     <div class="padoff" id="hud-pad">gamepad: not detected</div>`);
 
   // ── dev overlay (toggle with backtick)
@@ -282,6 +284,11 @@ export function createHud(root = document.body): Hud {
       apply();
     },
     onSelectCar(cb) { q<HTMLSelectElement>('sel-car').addEventListener('change', (e) => cb((e.target as HTMLSelectElement).value)); },
+    toggleRail() {
+      const rail = q('hud-rail');
+      const hidden = rail.classList.toggle('collapsed');
+      return !hidden;
+    },
     onAudio(cb) { q<HTMLInputElement>('chk-audio').addEventListener('change', (e) => cb((e.target as HTMLInputElement).checked)); },
     setTier(t) { q<HTMLSelectElement>('sel-q').value = t; },
     onQuality(cb) { q<HTMLSelectElement>('sel-q').addEventListener('change', (e) => cb((e.target as HTMLSelectElement).value as (typeof TIERS)[number])); },

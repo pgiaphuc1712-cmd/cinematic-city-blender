@@ -31,6 +31,7 @@ import { createRivalAI, rivalRoster } from './game/rivals.ts';
 import { addEntry, createRace, results } from './game/race.ts';
 import { bodyOf, resolveField, writeBack } from './game/contacts.ts';
 import { createMinimap } from './ui/minimap.ts';
+import { configFromSearch, configToSearch, createGarage, createPauseMenu } from './ui/menu.ts';
 import { idleInput } from './core/types.ts';
 import './style.css';
 
@@ -139,8 +140,15 @@ async function boot() {
   // The countdown starts as the boot overlay fades, and any key or click will also arm it — a
   // player who loads the page and reads the HUD for ten seconds should not miss the start.
   let raceStarted = false;
-  const startRace = () => { if (!raceStarted) { raceStarted = true; race.start(); } };
-  setTimeout(startRace, 900);
+  const startRace = () => {
+    if (raceStarted || garage.visible) return;      // the countdown never runs behind the garage
+    raceStarted = true;
+    race.start();
+  };
+  // A URL that already names a car is a deliberate deep link — go straight in. Without one this is
+  // a first visit, and the garage IS the title screen.
+  const booted = new URLSearchParams(location.search).has('car');
+  if (booted) setTimeout(startRace, 900);
   window.addEventListener('pointerdown', startRace);
   window.addEventListener('keydown', startRace);
 
@@ -183,6 +191,31 @@ async function boot() {
   const sim = new Vehicle(spec);
   sim.reset(p0.x, p0.z, startYaw, p0.y + spec.gearing.wheelRadiusM + 0.2);
   gridOf.set('player', { x: p0.x, z: p0.z, yaw: startYaw, y: p0.y + spec.gearing.wheelRadiusM + 0.2 });
+  for (const r of field) {
+    const s = r.sim.s;
+    gridOf.set(r.profile.id, { x: s.x, z: s.z, yaw: s.yaw, y: s.y });
+  }
+
+  /**
+   * Everything goes back: the player, the field, the timing and the lights. A restart that left the
+   * clock running would make the next lap time a lie, and one that only reset the player would put
+   * the rivals a lap ahead of a car standing on the grid.
+   */
+  const restartRace = () => {
+    for (const [id, g] of gridOf) {
+      const target = id === 'player' ? sim : field.find((r) => r.profile.id === id)?.sim;
+      target?.reset(g.x, g.z, g.yaw, g.y);
+    }
+    // Tracker indices go back to the slots too: leaving them where the car stopped would make the
+    // monotonic follower start from the wrong place, and it can only step a few points per frame.
+    for (let i = 0; i < field.length; i++) {
+      field[i].idx = (gridFrom + (i + 1) * 10) % nPts;
+      field[i].t = field[i].idx / (nPts - 1);
+    }
+    playerIdx = gridFrom;
+    lapStart = 0; prevT = 0;
+    race.restart();
+  };
 
   const camera = renderer.camera;
   const sprayAnchor = new Vector3();
@@ -199,6 +232,19 @@ async function boot() {
 
   // Audio cannot start until the browser has had a user gesture, so it is armed on the first
   // key or click rather than at boot — and the game stays fully playable if it never arrives.
+  const garage = createGarage(configFromSearch(location.search), { busy: !booted });
+  garage.onStart((c) => {
+    const next = configToSearch(c);
+    if (next === location.search) { garage.hide(); startRace(); return; }
+    location.search = next;          // car, weather, laps and tier all key the boot path
+  });
+  if (!booted) garage.show();
+
+  const pauseMenu = createPauseMenu();
+  pauseMenu.onResume(() => { app.paused = false; pauseMenu.hide(); });
+  pauseMenu.onRestart(() => { restartRace(); pauseMenu.hide(); });
+  pauseMenu.onGarage(() => { garage.show(); });
+
   const audio = createCarAudio(spec);
   const startAudio = () => { void audio.resume(); };
   window.addEventListener('keydown', startAudio);
@@ -245,28 +291,30 @@ async function boot() {
     let dt = (now - app.clock.last) / 1000;
     app.clock.last = now;
     if (!Number.isFinite(dt) || dt < 0) dt = 0;
+    // One variable freezes the world. Pausing used to run the sim with idle input, which let the
+    // rivals drive past a stopped player and kept the lap clock ticking — so "pause" cost you the
+    // race. Rendering, the camera and the HUD still get real dt, because a frozen frame that still
+    // responds to the mouse is what a paused game should look like.
+    const dtSim = app.paused ? 0 : dt;
     dt = Math.min(dt, 0.25);                 // tab-out guard: never simulate the gap
 
     app.fps.acc += dt; app.fps.n++;
     if (app.fps.acc > 0.5) { app.fps.v = app.fps.n / app.fps.acc; app.fps.acc = 0; app.fps.n = 0; }
 
     const me = race.entries.find((e) => e.id === 'player')!;
+    const pos = race.positionOf('player');
 
     const edges = input.pollEdges();
     if (edges.has('camera')) camRig.cycle();
-    if (edges.has('restart')) {
-      // Everything goes back: the player, the field, the timing and the lights. A restart that left
-      // the clock running would make the next lap time a lie.
-      for (const [id, g] of gridOf) {
-        const target = id === 'player' ? sim : field.find((r) => r.profile.id === id)?.sim;
-        target?.reset(g.x, g.z, g.yaw, g.y);
-      }
-      for (const r of field) { r.idx = 0; r.t = 0; }
-      playerIdx = gridFrom;
-      lapStart = 0; prevT = 0;
-      race.restart();
+    if (edges.has('restart')) restartRace();
+
+    if (edges.has('pause')) {
+      app.paused = !app.paused;
+      if (app.paused) pauseMenu.show({
+        lap: me.lap, laps: race.laps, pos, field: race.entries.length, best: me.best,
+      });
+      else pauseMenu.hide();
     }
-    if (edges.has('pause')) app.paused = !app.paused;
     if (devEdge) { devOn = !devOn; hud.setDev(devOn); }
 
     let inp = app.paused ? idleInput() : input.read();
@@ -275,7 +323,7 @@ async function boot() {
     if (race.locked) inp = { ...inp, throttle: 0, brake: 0, handbrake: 1, steer: 0 };
 
     // ── fixed-step physics, decoupled from the render rate ──────────────────────────
-    app.clock.acc += dt;
+    app.clock.acc += dtSim;
     let steps = 0;
     let loudestImpact = 0;
     let loudestLanding = 0;
@@ -348,7 +396,7 @@ async function boot() {
     // Monotonic index rather than progress(): the nearest-point search can report the OTHER arm
     // of a circuit that doubles back, which would fire a false lap.
     playerIdx = followIndex(track, playerIdx, s.x, s.z);
-    race.step(Math.min(dt, 0.1), [
+    race.step(Math.min(dtSim, 0.1), [
       { id: 'player', t: playerIdx / (nPts - 1) },
       ...field.map((r) => ({ id: r.profile.id, t: r.t })),
     ]);
@@ -370,6 +418,7 @@ async function boot() {
     ]);
 
     car.update(s, dt);
+    // the camera keeps easing while paused, but nothing in the world advances
     camRig.update(camera, s, dt, { timeCut: s.timeCut, speedMax: spec.proto!.vmax * 1.13 });
     followShadow(rig, s);
 
@@ -393,7 +442,7 @@ async function boot() {
     (scene.background as Color).setRGB(w.sky[0], w.sky[1], w.sky[2]);
 
     // TIME CUT scales the WORLD clock, so the rain slows down with everything else.
-    fx.update(dt * (1 - 0.72 * s.timeCut), {
+    fx.update(dtSim * (1 - 0.72 * s.timeCut), {
       cam: camera.position,
       sprayFrom: s.speed > 7 ? [sprayAnchor] : [],
       wetness: Math.max(w.wetness, s.wetness),
@@ -437,7 +486,7 @@ async function boot() {
         drift: s.drift, slip: Math.abs(s.slipR), offTrack: prog.dist > track.width / 2 + 2.6,
         lap: me.best ?? 0, lapProgress: prog.t, fps: app.fps.v,
         camera: camRig.view, car: spec.name, weather: app.weather,
-        position: { p: race.positionOf('player'), n: race.entries.length },
+        position: { p: pos, n: race.entries.length },
         gapTo: race.gapTo('player', track.length),
         lapNumber: Math.min(race.laps, me.lap + 1), totalLaps, lapTime: me.lapTime,
         lights: race.lights, phase: race.phase, contact: contact > 0,
@@ -462,6 +511,15 @@ async function boot() {
   });
   hud.onTimeOfDay((v) => { app.timeOfDay = v; });
   window.addEventListener('keydown', (e) => { if (e.code === 'Backquote') devEdge = true; });
+  // Tab collapses the settings rail. It must NOT be swallowed while a form control has focus —
+  // keyboard users tab between the selects, and hijacking that would make the rail unreachable.
+  window.addEventListener('keydown', (e) => {
+    if (e.code !== 'Tab') return;
+    const tag = (e.target as HTMLElement | null)?.tagName ?? '';
+    if (tag === 'SELECT' || tag === 'INPUT' || tag === 'BUTTON' || tag === 'TEXTAREA') return;
+    e.preventDefault();
+    hud.toggleRail();
+  });
 
   // THE LOOP. requestAnimationFrame is one-shot by design: calling it once, as this used to,
   // renders a single frame and stops — which on the browser looked like a black screen with a

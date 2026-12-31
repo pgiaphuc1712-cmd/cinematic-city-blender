@@ -362,3 +362,39 @@ Two bugs found on the way that had nothing to do with the features:
   confirmed it fails by introducing one.
 - **The grid started behind the line**, so every rival crossed it about a second after the lights and
   was credited a full lap out of nothing. The field now starts ahead of you and you chase.
+
+### The garage, the pause menu, and one key that never existed
+
+Until now **every** option lived in the URL: `?car=noctis&weather=fog&laps=5&q=ultra`. The features
+were built and unreachable — nobody edits an address bar to change a car.
+
+**Garage** (`game/src/ui/menu.ts`, shown on a first visit; a URL that already names a car goes
+straight to the race). Eleven car cards, and the spec panel shows the **real data from `cars.ts`**,
+with an `≈` next to every figure that is our estimate rather than something read from your files.
+That marker is driven by the actual `provenance` map, not decoration — there is a test asserting the
+garage marks exactly Kerb mass / Power / Torque / Redline and does *not* mark Top speed or Wheelbase.
+Changing a car reloads deliberately: model loading, colliders and the audio voice all key off the
+car, and an in-place swap has five ways to leak.
+
+**Pause menu** on `Esc`: resume, restart race, change car — and it states your lap, position and
+best lap at the moment you paused.
+
+Three bugs this surfaced, all worth recording:
+
+1. **Pausing did not pause.** The loop ran the simulation with idle input while the pause flag was
+   set, so your car coasted, the rivals drove past, and **the lap clock kept ticking**. There is now
+   one `dtSim = app.paused ? 0 : dt` switch feeding physics, the field, the race clock and the
+   weather, while the camera and HUD keep real `dt` so a paused screen still responds.
+2. **The countdown could run behind the garage** — you would open the game and lose the race before
+   seeing it. `startRace` now refuses while the garage is visible.
+3. **I advertised a `Tab` key that did not exist.** The pause card said "Tab: graphics rail"; there
+   was no such binding, the rail was permanently on screen. Rather than delete the sentence I
+   implemented the binding — and it deliberately does *not* swallow Tab while a select or input has
+   focus, because that would make the rail unreachable by keyboard. A new test asserts every key the
+   UI promises is actually bound in `input.ts`/`main.ts`.
+
+Also found while writing a test: a bare `+` inside a regex (`/acc += dtSim/`) is a **quantifier on
+the preceding space**, not a plus sign — the guard I had just written could never match. Escaped, and
+the same file had a second instance of the class: spreading two strings with `[...hud, ...menu]`
+yields an array of single characters, so the duplicate-id scan saw broken text, found zero ids, and
+was about to pass by measuring nothing. It now asserts it found ids.

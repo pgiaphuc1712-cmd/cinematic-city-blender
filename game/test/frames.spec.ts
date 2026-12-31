@@ -156,10 +156,46 @@ describe('race wiring in main.ts', () => {
   });
 
   it('restart returns the whole field and the clock, not just the player', () => {
-    const block = src.slice(src.indexOf("edges.has('restart')"), src.indexOf("edges.has('pause')"));
-    expect(block).toMatch(/for \(const \[id, g\] of gridOf\)/);
-    expect(block).toMatch(/race\.restart\(\)/);
-    expect(block).toMatch(/playerIdx = gridFrom/);
+    // Restart lives in one function now, so the guard checks the function body AND that every entry
+    // point calls it — a menu button that half-restarts (cars back, clock running) is the bug.
+    const fn = src.slice(src.indexOf('const restartRace = () =>'), src.indexOf('const restartRace = () =>').valueOf() + 1400);
+    expect(fn).toMatch(/for \(const \[id, g\] of gridOf\)/);
+    expect(fn).toMatch(/race\.restart\(\)/);
+    expect(fn).toMatch(/playerIdx = gridFrom/);
+    expect(fn).toMatch(/field\[i\]\.idx = \(gridFrom \+ \(i \+ 1\) \* 10\) % nPts/);
+    for (const site of ["edges.has('restart')) restartRace()", 'pauseMenu.onRestart(() => { restartRace()']) {
+      expect(src, site).toContain(site);
+    }
+  });
+
+  it('pausing freezes the world instead of coasting through it', () => {
+    // dtSim is the one switch: physics, the field, the race clock and the weather all take it, while
+    // the camera and HUD keep real dt so the pause screen still feels alive.
+    expect(src).toMatch(/const dtSim = app\.paused \? 0 : dt/);
+    expect(src).toMatch(/app\.clock\.acc \+= dtSim/);
+    expect(src).toMatch(/race\.step\(Math\.min\(dtSim, 0\.1\)/);
+    expect(src).toMatch(/fx\.update\(dtSim \* \(1 - 0\.72 \* s\.timeCut\)/);
+  });
+
+  it('only advertises controls that exist', () => {
+    // The pause card and garage text promise keys. This once claimed `Tab` opened the settings rail
+    // when no such binding existed — a menu that lies about the controls is worse than no menu.
+    const hud = readFileSync(new URL('../src/ui/hud.ts', import.meta.url), 'utf8');
+    const keys = readFileSync(new URL('../src/game/input.ts', import.meta.url), 'utf8');
+    for (const code of ['KeyW', 'Space', 'ShiftLeft', 'KeyE', 'KeyC', 'KeyR', 'Escape']) {
+      expect(keys, code).toContain(code);
+    }
+    for (const code of ['Tab', 'Backquote']) expect(src, code).toContain(code);
+    expect(hud).toContain('toggleRail');
+    expect(src).toContain('hud.toggleRail()');
+    // and Tab must be left alone while a control has focus, or the rail cannot be reached by keyboard
+    expect(src).toMatch(/tag === 'SELECT' \|\| tag === 'INPUT'/);
+  });
+
+  it('the countdown never runs behind the garage', () => {
+    expect(src).toMatch(/if \(raceStarted \|\| garage\.visible\) return/);
+    expect(src).toMatch(/if \(booted\) setTimeout\(startRace, 900\)/);
+    expect(src).toMatch(/if \(!booted\) garage\.show\(\)/);
   });
 
   it('the minimap is mounted and redrawn every frame', () => {
@@ -171,6 +207,37 @@ describe('race wiring in main.ts', () => {
   it('nobody spawns behind the start line', () => {
     // a grid behind the line crosses it about a second after the lights and banks a fake lap
     expect(src).toMatch(/const slotIdx = \(gridFrom \+ \(i \+ 1\) \* 10\)/);
+  });
+});
+
+describe('menu markup', () => {
+  const menu = readFileSync(new URL('../src/ui/menu.ts', import.meta.url), 'utf8');
+
+  it('has no duplicate element ids across the whole UI', () => {
+    const hud = readFileSync(new URL('../src/ui/hud.ts', import.meta.url), 'utf8');
+    // Concatenate the SOURCES. Spreading two strings (`[...hud, ...menu]`) yields an array of
+    // characters, and joining that back inserts newlines between every pair — the scan then finds
+    // nothing at all and the test passes by measuring zero, which is the worst way for an assertion
+    // to be green.
+    const all = hud + '\n' + menu;
+    const ids = [
+      ...[...all.matchAll(/\bid="([a-z0-9-]+)"/gi)].map((m) => m[1]),
+      ...[...all.matchAll(/\bel\(\s*'([a-z0-9-]+)'/g)].map((m) => m[1]),
+      ...[...all.matchAll(/\.id\s*=\s*'([a-z0-9-]+)'/g)].map((m) => m[1]),
+    ];
+    const dupes = ids.filter((v, i) => ids.indexOf(v) !== i);
+    expect([...new Set(dupes)]).toEqual([]);
+    expect(ids.length).toBeGreaterThan(25);
+  });
+
+  it('exposes every control the boot path needs', () => {
+    for (const id of ['g-spec', 'g-weather', 'g-laps', 'g-tod', 'g-q', 'g-start', 'g-close', 'p-info', 'p-resume', 'p-restart', 'p-garage']) {
+      expect(menu, id).toContain(`id="${id}"`);
+    }
+    // the garage must offer every car and every weather, not a hand-picked subset
+    expect(menu).toMatch(/CAR_IDS\.map/);
+    expect(menu).toMatch(/WEATHER_IDS\.map/);
+    expect(menu).toMatch(/TIERS\.map/);
   });
 });
 
