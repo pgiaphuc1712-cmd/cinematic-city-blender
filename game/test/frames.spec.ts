@@ -7,6 +7,8 @@ import { describe, expect, it } from 'vitest';
 import { PerspectiveCamera, Vector3 } from 'three/webgpu';
 import { createCameraRig, CAMERA_VIEWS } from '../src/game/camera.ts';
 import { newCarState } from '../src/core/physics.ts';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 const mk = () => new PerspectiveCamera(68, 16 / 9, 0.1, 1000);
 
@@ -87,5 +89,25 @@ describe('camera rig', () => {
     for (let i = 0; i < 12; i++) seen.add(rig.cycle());
     expect(seen.size).toBeGreaterThanOrEqual(3);
     expect(seen.has('cinematic')).toBe(false);      // not part of the driving cycle
+  });
+});
+
+/**
+ * The animation loop, guarded at the source level. A `requestAnimationFrame` that is not
+ * re-armed renders exactly one frame and stops — which in a browser looks like a black canvas
+ * with a perfectly healthy HUD, and there is no headless GPU to catch it. So the invariant is
+ * asserted against the file itself: the loop must arm once and re-arm itself.
+ */
+describe('animation loop', () => {
+  const src = readFileSync(fileURLToPath(new URL('../src/main.ts', import.meta.url)), 'utf8');
+
+  it('re-arms requestAnimationFrame instead of running a single frame', () => {
+    const arms = (src.match(/requestAnimationFrame\(/g) ?? []).length;
+    expect(arms).toBeGreaterThanOrEqual(2);          // start + re-arm
+    expect(src).toMatch(/const run = \(now: number\) => \{[\s\S]*?requestAnimationFrame\(run\);/);
+  });
+
+  it('a throwing frame surfaces on screen instead of dying silently', () => {
+    expect(src).toMatch(/catch \(err\) \{[\s\S]{0,120}diag\.fatal\(err\);[\s\S]{0,60}return;/);
   });
 });

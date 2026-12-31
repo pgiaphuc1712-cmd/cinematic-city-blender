@@ -25,6 +25,7 @@ import { createCameraRig } from './game/camera.ts';
 import { WEATHER, type WeatherId } from './game/weather.ts';
 import { createWeatherFx, createNeonLightPool, type NeonAnchor } from './render/weatherFx.ts';
 import { createHud } from './ui/hud.ts';
+import { createDiag } from './ui/diag.ts';
 import { idleInput } from './core/types.ts';
 import './style.css';
 
@@ -48,6 +49,7 @@ interface App {
 }
 
 async function boot() {
+  const diag = createDiag();          // first thing: failures before this point are invisible
   const canvas = document.getElementById('stage') as HTMLCanvasElement | null;
   if (!canvas) throw new Error('#stage canvas missing');
   const status = document.getElementById('status')!;
@@ -116,6 +118,7 @@ async function boot() {
   const input = createInput();
   const camRig = createCameraRig();
   const hud = createHud();
+  hud.setTier(tier);          // the select must show what is actually running
 
   const app: App = {
     renderer, scene, camera, track, car, sim, input, camRig, hud,
@@ -141,6 +144,7 @@ async function boot() {
 
   let devOn = false;
   let devEdge = false;
+  diag.backend(renderer.stats().backend);
   document.getElementById('boot')?.classList.add('gone');
   setTimeout(() => document.getElementById('boot')?.remove(), 600);
 
@@ -248,6 +252,10 @@ async function boot() {
       weatherWhite: w.white,
     });
     renderer.render();
+    {
+      const st = renderer.stats();
+      diag.tick(st.calls, st.tris);
+    }
 
     hudAcc += dt;
     if (hudAcc > 1 / 24) {                    // HUD at 24 Hz: readable, and it cannot cost frames
@@ -258,7 +266,7 @@ async function boot() {
         drift: s.drift, slip: Math.abs(s.slipR), offTrack: prog.dist > track.width / 2 + 2.6,
         lap: bestLap, lapProgress: prog.t, fps: app.fps.v,
         camera: camRig.view, car: spec.name, weather: app.weather,
-        pad: input.padConnected, backend: renderer.stats().backend,
+        pad: input.padConnected, padName: input.padName, backend: renderer.stats().backend,
         tris: renderer.stats().tris, calls: renderer.stats().calls, drawn,
       });
     }
@@ -278,7 +286,22 @@ async function boot() {
   });
   hud.onTimeOfDay((v) => { app.timeOfDay = v; });
   window.addEventListener('keydown', (e) => { if (e.code === 'Backquote') devEdge = true; });
-  requestAnimationFrame(frame);
+
+  // THE LOOP. requestAnimationFrame is one-shot by design: calling it once, as this used to,
+  // renders a single frame and stops — which on the browser looked like a black screen with a
+  // live HUD, because the HUD had been written once and nothing ever moved again. It has to
+  // re-arm itself every frame, and a frame that throws must stop the reschedule rather than
+  // storm the console at 60 Hz.
+  const run = (now: number) => {
+    try {
+      frame(now);
+    } catch (err) {
+      diag.fatal(err);
+      return;
+    }
+    requestAnimationFrame(run);
+  };
+  requestAnimationFrame(run);
 }
 
 function followShadow(rig: { moon: import('three/webgpu').DirectionalLight }, s: CarState) {

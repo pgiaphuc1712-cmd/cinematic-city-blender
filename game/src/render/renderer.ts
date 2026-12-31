@@ -131,7 +131,13 @@ export function createNightRenderer(
   const renderer = new THREE.WebGPURenderer({ canvas, antialias: samples > 0, samples, alpha: false });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(window.innerWidth, window.innerHeight, false);
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  // The grade applies ACES itself (it has to: the filmic curve must be the last thing that
+// touches luminance, before the vignette and grain). RenderOutputNode inherits the tone mapping
+// from the renderer context — three's RenderOutputNode.setup() falls back to
+// `context.toneMapping` — so leaving ACESFilmic here tone-maps the frame a SECOND time inside
+// renderOutput(). On a night scene that double curve is what turns the picture black.
+// NoToneMapping here leaves renderOutput() doing exactly one thing: the linear -> sRGB encode.
+  renderer.toneMapping = THREE.NoToneMapping;
   renderer.toneMappingExposure = 1.08;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -169,7 +175,9 @@ export function createNightRenderer(
   };
 
   const pipeline = new THREE.RenderPipeline(renderer);
-  pipeline.outputColorTransform = false;   // grade runs after tone mapping, so we own the output
+  // Documented contract (RenderPipeline#outputColorTransform): when this is false the app owns
+  // the output transformation via RenderOutputNode, which is what `renderOutput()` below is.
+  pipeline.outputColorTransform = false;
 
   function assemble(p: QualityPreset) {
     mrtBuffers(p);

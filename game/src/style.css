@@ -141,3 +141,15 @@ html, body {
 /* an approximated feature says so in the UI */
 .gfx-rows .srow.approx .slabel { color: #ffd489; }
 .gfx-rows .srow.approx small::after { content: " (approximated)"; color: #a8834a; }
+
+/* ── failure surface ─────────────────────────────────────────────────────────────── */
+#diag {
+  position: fixed; left: 16px; bottom: 16px; z-index: 50; max-width: min(560px, 72vw);
+  padding: 12px 14px; border-radius: 8px; font: 12px/1.45 ui-monospace, Menlo, Consolas, monospace;
+  background: rgba(22, 10, 12, .92); border: 1px solid #7d2b34; color: #ffd9dd;
+  box-shadow: 0 10px 40px rgba(0,0,0,.6);
+}
+#diag.warn { background: rgba(24, 18, 6, .92); border-color: #7a6220; color: #ffe9bd; }
+#diag b { display: block; letter-spacing: .12em; font-size: 10.5px; margin-bottom: 6px; }
+#diag pre { margin: 0; white-space: pre-wrap; word-break: break-word; }
+#diag .diag-stats { display: block; margin-top: 8px; opacity: .7; font-size: 10.5px; }

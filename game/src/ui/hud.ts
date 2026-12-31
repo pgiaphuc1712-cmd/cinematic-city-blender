@@ -17,7 +17,7 @@ export interface HudData {
   nitrous: number; timeCut: number; timeCutCharge: number;
   drift: number; slip: number; offTrack: boolean;
   lap: number; lapProgress: number; fps: number;
-  camera: string; car: string; weather: string;
+  camera: string; car: string; weather: string; padName?: string;
   pad: boolean; backend: string; tris: number; calls: number; drawn?: number;
 }
 
@@ -26,6 +26,8 @@ export interface Hud {
   onSelectWeather(cb: (w: WeatherId) => void): void;
   onSelectCar(cb: (id: string) => void): void;
   onQuality(cb: (q: (typeof TIERS)[number]) => void): void;
+  /** show the tier the app actually booted with, so the select never lies */
+  setTier(t: (typeof TIERS)[number]): void;
   onTimeOfDay(cb: (v: number) => void): void;
   /** Build the per-feature graphics rows. Call once. */
   mountSettings(preset: QualityPreset): void;
@@ -196,7 +198,8 @@ export function createHud(root = document.body): Hud {
       progEl.textContent = `${Math.round(d.lapProgress * 100)}%`;
       warnEl.textContent = d.offTrack ? 'OFF TRACK' : '';
       condEl.textContent = WEATHER[d.weather as WeatherId]?.label ?? d.weather;
-      padEl.textContent = d.pad ? 'gamepad: connected' : 'gamepad: not detected';
+      // Keyboard is always live; a missing pad is not an error, so it must not read like one.
+      padEl.textContent = d.pad ? `gamepad: connected (${d.padName ?? 'standard gamepad'})` : 'keyboard · WASD ready · no pad';
       padEl.classList.toggle('on', d.pad);
       // the whole cluster leans with speed — an unreadable dial is a worse dial
       speedEl.style.transform = `scale(${1 + Math.min(0.22, d.kmh / 1400)})`;
@@ -221,6 +224,7 @@ export function createHud(root = document.body): Hud {
       apply();
     },
     onSelectCar(cb) { q<HTMLSelectElement>('sel-car').addEventListener('change', (e) => cb((e.target as HTMLSelectElement).value)); },
+    setTier(t) { q<HTMLSelectElement>('sel-q').value = t; },
     onQuality(cb) { q<HTMLSelectElement>('sel-q').addEventListener('change', (e) => cb((e.target as HTMLSelectElement).value as (typeof TIERS)[number])); },
     onTimeOfDay(cb) { q<HTMLInputElement>('rng-tod').addEventListener('input', (e) => cb(Number((e.target as HTMLInputElement).value))); },
     mountSettings(preset) { editing = clonePreset(preset.name === 'Photo Mode' ? 'photo' : 'custom'); mountSettings2(preset); },
