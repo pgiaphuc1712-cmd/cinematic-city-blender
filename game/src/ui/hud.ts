@@ -18,7 +18,7 @@ export interface HudData {
   drift: number; slip: number; offTrack: boolean;
   lap: number; lapProgress: number; fps: number;
   camera: string; car: string; weather: string;
-  pad: boolean; backend: string; tris: number; calls: number;
+  pad: boolean; backend: string; tris: number; calls: number; drawn?: number;
 }
 
 export interface Hud {
@@ -203,7 +203,8 @@ export function createHud(root = document.body): Hud {
       if (devOn) {
         fpsEl.textContent = `${d.fps.toFixed(0)} fps`;
         beEl.textContent = d.backend;
-        drawEl.textContent = `${(d.tris / 1000).toFixed(0)}k tris · ${d.calls} calls`;
+        drawEl.textContent = `${(d.tris / 1000).toFixed(0)}k tris · ${d.calls} calls`
+          + (d.drawn !== undefined ? ` · ${d.drawn} blocks` : '');
         camEl.textContent = CAMERA_VIEWS.find((c) => c.id === d.camera)?.label ?? d.camera;
       }
     },

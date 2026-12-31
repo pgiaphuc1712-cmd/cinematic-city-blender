@@ -195,3 +195,44 @@ also enforced by a test, so it cannot quietly drift back.
 - **Audio.** Specified in `RESEARCH.md` §5, none of it implemented yet.
 - **16 `.blend` files unopened** (no Blender in this sandbox) and 17 archives still contain no
   mass/power/torque figures, so those remain our labelled estimates.
+
+### The Nine Districts are in (this session)
+
+`game/src/core/world.ts` ports the prototype's **authored** world generator out of
+`car_spec/nd/game.js` — the noise stack (`ec`/`nu`/`tu`/`q2`/`Og`), the eight 45° wedges plus the
+central arena (`ps`/`bi`), the terrain shape (`K2`), the road-collision broad-phase (`rn`/`Ca`)
+and, importantly, the **surface table `ip`**, which carries authored grip and drag:
+
+| surface | grip | drag | | surface | grip | drag |
+|---|---|---|---|---|---|---|
+| road | 1.00 | 0.00 | | pave | 0.98 | 0.00 |
+| grid | 0.95 | 0.00 | | rock | 0.75 | 0.40 |
+| salt | 0.88 | 0.04 | | grass | 0.72 | 0.35 |
+| sand | 0.62 | 0.62 | | | | |
+
+Those are the closest thing in your archive to a handling spec, so the sim uses them verbatim
+instead of my earlier estimates (asserted literal-for-literal by a test).
+
+**Build cost, measured here:** track 33 ms · city 42 ms (1 062 blocks) · terrain 73 ms ·
+LOD cull 0.24 ms per pass at 4 Hz. `Detail Distance` (`lodBias`) now really drives that cull.
+
+Three things this session found and fixed by measuring rather than assuming:
+
+1. **A 220 m cliff at the edge of the road.** The authored arena hill rises ~190 m and the
+   circuit runs through it, while `K2` only flattens terrain for *its own* road placements. Fixed
+   with a documented corridor carve (`CARVE_START`/`CARVE_END`), widened to 160 m and bounded by
+   a crossfall limit — the shoulder now differs from the road by 1.1 m at the verge and the
+   ground never banks away at more than ~27° within the 60 m run-off. The hill still exists,
+   looming outside the circuit, instead of being flattened away.
+2. **A building corner inside the keep-out.** Blocks are yawed, and the keep-out test was
+   measuring the axis-aligned box rather than the rotated one, so rotated blocks could stand
+   with a corner 10 m from the road. Now every *rotated* corner is checked (`buildingCorners`).
+3. **"Nothing blocks the racing line" was the wrong assertion.** The greybox circuit doubles back
+   on itself, so at a hairpin a probe legitimately meets the other arm's barrier. The property
+   that actually matters — the city adds no obstruction the circuit didn't already have — is now
+   what's tested, along with a count check so the assertion can't pass vacuously.
+
+Also ported and honest: the district surface list `Y2`, the arena/ring radii, and the collider
+grid at the prototype's 16 m cell. **Not recovered:** `K2`'s region-base term (`X2`) lives in a
+script block of `nine-districts.html` that wasn't in the extracted `game.js`; it is omitted
+(base 0) and recorded here rather than replaced by an invented number.

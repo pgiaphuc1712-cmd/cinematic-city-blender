@@ -13,7 +13,11 @@
 import { BoxGeometry, Color, InstancedMesh, MathUtils, MeshStandardMaterial, Object3D, PerspectiveCamera, Scene, Vector3 } from 'three/webgpu';
 import { CARS, CAR_IDS } from './core/cars.ts';
 import { FIXED_DT, Vehicle, type CarState } from './core/physics.ts';
-import { buildTestTrack, makeGroundDisc, type TestTrack } from './core/track.ts';
+import { buildTestTrack, type TestTrack } from './core/track.ts';
+import { buildCity, ColliderWorld, createWorldSurface } from './core/world.ts';
+import { buildCityView, buildTerrainMesh } from './render/cityView.ts';
+
+const emptyColliders = () => new ColliderWorld();
 import { createNightRenderer, buildNightRig, QualityPresets, type NightRenderer } from './render/renderer.ts';
 import { loadCar, proxyCar, type RiggedCar } from './render/carModel.ts';
 import { createInput } from './game/input.ts';
@@ -61,13 +65,24 @@ async function boot() {
   setStatus('Building greybox circuit…');
   const track = buildTestTrack();
   scene.add(track.group);
-  scene.add(makeGroundDisc());
+
+  // ── the Nine Districts around the circuit ───────────────────────────────────────────
+  // Terrain and districts are the authored generator (see core/world.ts provenance note);
+  // the buildings are ours, and they are placed against the circuit so nothing can ever
+  // spawn inside the racing corridor — clearance is queried per corner, not per centre.
+
+  setStatus('Raising the nine districts…');
+  const surface = createWorldSurface(track, { buildings: [], colliders: emptyColliders() });
+  const city = buildCity({ clearance: surface.clearance, radius: 1750, cell: 78 });
+  const cityView = buildCityView(city, scene);
+  scene.add(buildTerrainMesh((x, z) => Math.max(0, surface.distRoad(x, z))));
 
   // a starter grid of emissive pylons: reference geometry close to the car is what sells
   // velocity (RESEARCH.md §2), so the straights are deliberately not empty
   // Their positions and colours double as the anchors for the pooled dynamic lights, so the
   // Dynamic Lights row has something real to ration.
   const neon: NeonAnchor[] = addRoadsideNeon(scene, track);
+  for (const a of cityView.anchors) neon.push(a);
   const fx = createWeatherFx(scene);
   const lights = createNeonLightPool(scene, neon);
 
@@ -92,6 +107,12 @@ async function boot() {
 
   const camera = renderer.camera;
   const sprayAnchor = new Vector3();
+
+  // Road where the road is, authored terrain beyond it — the real blend lives in core/world.ts
+  // so the driving surface can be tested against the real circuit.
+  const world = createWorldSurface(track, city);
+  const worldGround = world.ground;
+  const worldWalls = world.walls;
   const input = createInput();
   const camRig = createCameraRig();
   const hud = createHud();
@@ -112,8 +133,10 @@ async function boot() {
   hud.mountSettings(renderer.preset);
   hud.onSettings((p) => {
     renderer.setQuality('custom', p);
+    cityView.cull(0, 0, 2000 - p.lodBias * 520);
     fx.setBudget(renderer.preset.particleBudget);
     lights.setCount(renderer.preset.maxDynamicLights);
+    cityView.cull(0, 0, 2000 - renderer.preset.lodBias * 520);
   });
 
   let devOn = false;
@@ -125,6 +148,8 @@ async function boot() {
   let lapStart = 0;
   let prevT = 0;
   let hudAcc = 0;
+  let lodAcc = 0;
+  let drawn = 0;
 
   const frame = (now: number) => {
     let dt = (now - app.clock.last) / 1000;
@@ -152,8 +177,8 @@ async function boot() {
     const maxSteps = 12;                     // never let a stall cascade into a spiral
     while (app.clock.acc >= FIXED_DT && steps < maxSteps) {
       sim.step(inp, FIXED_DT, {
-        ground: (x, z, y) => track.sample(x, z, y),
-        walls: (x, z, y, r) => track.wallSample(x, z, y, r),
+        ground: worldGround,
+        walls: worldWalls,
         wetness: WEATHER[app.weather].wetness,
         wind: WEATHER[app.weather].wind,
       });
@@ -207,6 +232,13 @@ async function boot() {
       loose: s.surface.kind === 'dirt' || s.surface.kind === 'sand' || s.surface.kind === 'rock',
     });
     lights.update(s.x, s.z, Math.sin(s.yaw), Math.cos(s.yaw), dt);
+
+    lodAcc += dt;
+    if (lodAcc > 0.25) {
+      lodAcc = 0;
+      // Detail Distance: lodBias 1.5 (Low) culls at ~1 400 m, -0.4 (Ultra) at ~2 200 m
+      drawn = cityView.cull(camera.position.x, camera.position.z, 2000 - renderer.preset.lodBias * 520);
+    }
     applyTimeOfDay(rig, app.timeOfDay, w);
     renderer.setGrade({
       wetness: Math.max(w.wetness, s.wetness),
@@ -227,7 +259,7 @@ async function boot() {
         lap: bestLap, lapProgress: prog.t, fps: app.fps.v,
         camera: camRig.view, car: spec.name, weather: app.weather,
         pad: input.padConnected, backend: renderer.stats().backend,
-        tris: renderer.stats().tris, calls: renderer.stats().calls,
+        tris: renderer.stats().tris, calls: renderer.stats().calls, drawn,
       });
     }
   };

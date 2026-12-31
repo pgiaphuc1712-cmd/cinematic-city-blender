@@ -1,0 +1,192 @@
+/**
+ * The city, drawn. Buildings are one instanced box mesh plus one instanced emissive band, and
+ * the terrain is a single vertex-coloured grid — two draw calls for the whole skyline, because
+ * draw calls are the budget that bites on an iGPU (RESEARCH.md §8).
+ *
+ * LOD discipline: the `Detail Distance` row (`lodBias`) sets a cull radius. Surviving instances
+ * are re-packed into the front of the buffer and `mesh.count` is lowered, so a culled block
+ * costs nothing at all — scaling it to zero would still pay for its vertices.
+ */
+import {
+  BoxGeometry, BufferAttribute, BufferGeometry, Color, InstancedMesh, MathUtils, Mesh,
+  MeshStandardMaterial, Object3D, Scene,
+} from 'three/webgpu';
+import { surfaceAt, terrainHeight, type City } from '../core/world.ts';
+
+/** ground colour per surface kind — the wedges must read differently at night */
+const SURFACE_TINT: Record<string, number> = {
+  road: 0x2b303c, grass: 0x1c2a1e, salt: 0x37342d, sand: 0x3d3226,
+  pave: 0x242a35, rock: 0x2a2f3a, grid: 0x232833, kerb: 0x2e3440,
+};
+
+export interface NeonAnchor { x: number; z: number; r: number; g: number; b: number }
+
+export interface CityView {
+  group: Object3D;
+  /** one anchor per neon band, for the pooled dynamic lights */
+  anchors: NeonAnchor[];
+  /** distance-cull against the camera; returns the number of blocks drawn */
+  cull(camX: number, camZ: number, radius: number): number;
+  readonly lastRadius: number;
+  dispose(): void;
+}
+
+const _o = new Object3D();
+
+/**
+ * One grid for the whole ±2100 m map. Density is uniform because the authored terrain flattens
+ * itself along the roads (`smoothstep(4,44,distRoad)` in `K2`), so the corridor where detail
+ * would matter is by construction the smoothest part of the field.
+ */
+export function buildTerrainMesh(
+  distRoad: (x: number, z: number) => number,
+  opts: { half?: number; divisions?: number } = {},
+): Mesh {
+  const half = opts.half ?? 2100;
+  const div = opts.divisions ?? 150;
+  const n = div + 1;
+  const pos = new Float32Array(n * n * 3);
+  const col = new Float32Array(n * n * 3);
+  const idx = new Uint32Array(div * div * 6);
+  const tint = new Color();
+
+  for (let iz = 0; iz < n; iz++) {
+    for (let ix = 0; ix < n; ix++) {
+      const x = (ix / div) * 2 * half - half;
+      const z = (iz / div) * 2 * half - half;
+      const d = distRoad(x, z);
+      const y = terrainHeight(x, z, d);
+      const k = (iz * n + ix) * 3;
+      pos[k] = x; pos[k + 1] = y; pos[k + 2] = z;
+      tint.setHex(SURFACE_TINT[surfaceAt(x, z, d)] ?? 0x2a2f3a);
+      const lift = MathUtils.clamp(0.6 + y / 260, 0.45, 1.7);
+      col[k] = tint.r * lift; col[k + 1] = tint.g * lift; col[k + 2] = tint.b * lift;
+    }
+  }
+  let t = 0;
+  for (let iz = 0; iz < div; iz++) {
+    for (let ix = 0; ix < div; ix++) {
+      const a = iz * n + ix, b = a + 1, c = a + n, d = a + n + 1;
+      idx[t++] = a; idx[t++] = c; idx[t++] = b;
+      idx[t++] = b; idx[t++] = c; idx[t++] = d;
+    }
+  }
+
+  const geo = new BufferGeometry();
+  geo.setAttribute('position', new BufferAttribute(pos, 3));
+  geo.setAttribute('color', new BufferAttribute(col, 3));
+  geo.setIndex(new BufferAttribute(idx, 1));
+  geo.computeVertexNormals();
+  const mesh = new Mesh(geo, new MeshStandardMaterial({ vertexColors: true, roughness: 0.98, metalness: 0.02 }));
+  mesh.name = 'world.terrain';
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+export function buildCityView(city: City, scene: Scene): CityView {
+  const group = new Object3D();
+  group.name = 'world.city';
+  scene.add(group);
+
+  const b = city.buildings;
+  const boxGeo = new BoxGeometry(1, 1, 1);
+
+  const shell = new InstancedMesh(
+    boxGeo,
+    new MeshStandardMaterial({ color: 0x161b26, roughness: 0.74, metalness: 0.12 }),
+    Math.max(1, b.length),
+  );
+  shell.name = 'city.blocks';
+  shell.castShadow = true;
+  shell.receiveShadow = true;
+
+  // A lit cornice near the roof reads as a storey of windows at night, which is what makes a
+  // silhouette a building rather than a dark prism.
+  const bands: number[] = [];
+  for (let i = 0; i < b.length; i++) if (b[i].h > 22 && b[i].h < 190) bands.push(i);
+
+  const band = new InstancedMesh(
+    boxGeo,
+    new MeshStandardMaterial({ color: 0x03040a, emissive: new Color(1, 1, 1), emissiveIntensity: 5.5 }),
+    Math.max(1, bands.length),
+  );
+  band.name = 'city.neon';
+
+  const shellBase = new Float32Array(b.length * 16);
+  const bandBase = new Float32Array(bands.length * 16);
+  const anchors: NeonAnchor[] = [];
+  const visible = new Uint8Array(b.length);
+
+  for (let i = 0; i < b.length; i++) {
+    const p = b[i];
+    _o.position.set(p.x, p.h / 2, p.z);
+    _o.rotation.set(0, p.yaw, 0);
+    _o.scale.set(p.hx * 2, p.h, p.hz * 2);
+    _o.updateMatrix();
+    _o.matrix.toArray(shellBase, i * 16);
+    // a faint district tint so the blocks nearest you differ by district as well as by height
+    shell.setColorAt(i, new Color(0.46 + p.r * 0.2, 0.46 + p.g * 0.2, 0.5 + p.b * 0.2));
+  }
+  bands.forEach((bi, j) => {
+    const p = b[bi];
+    _o.position.set(p.x, p.h - Math.min(6, p.h * 0.12), p.z);
+    _o.rotation.set(0, p.yaw, 0);
+    _o.scale.set(p.hx * 2.06, Math.max(1.2, Math.min(3.4, p.h * 0.09)), p.hz * 2.06);
+    _o.updateMatrix();
+    _o.matrix.toArray(bandBase, j * 16);
+    anchors.push({ x: p.x, z: p.z, r: p.r, g: p.g, b: p.b });
+  });
+
+  if (shell.instanceColor) shell.instanceColor.needsUpdate = true;
+  group.add(shell, band);
+
+  let radius = 1900;
+
+  const write = (target: Float32Array, src: Float32Array, from: number, slot: number) => {
+    for (let k = 0; k < 16; k++) target[slot * 16 + k] = src[from * 16 + k];
+  };
+
+  const cull = (camX: number, camZ: number, r: number) => {
+    radius = r;
+    visible.fill(0);
+    const shellArr = shell.instanceMatrix.array as Float32Array;
+    let sn = 0;
+    for (let i = 0; i < b.length; i++) {
+      const p = b[i];
+      const reach = r + Math.hypot(p.hx, p.hz);      // by extent, so a big block does not vanish at its own edge
+      const dx = p.x - camX, dz = p.z - camZ;
+      if (dx * dx + dz * dz > reach * reach) continue;
+      visible[i] = 1;
+      write(shellArr, shellBase, i, sn++);
+    }
+    shell.count = sn;
+    shell.instanceMatrix.needsUpdate = true;
+
+    const bandArr = band.instanceMatrix.array as Float32Array;
+    let bn = 0;
+    for (let j = 0; j < bands.length; j++) {
+      // a floating cornice with no block under it is worse than no cornice: bands follow their
+      // own building's visibility, not the band index range
+      if (!visible[bands[j]]) continue;
+      write(bandArr, bandBase, j, bn++);
+    }
+    band.count = bn;
+    band.instanceMatrix.needsUpdate = true;
+    return sn;
+  };
+
+  cull(0, 0, radius);
+
+  return {
+    group,
+    anchors,
+    cull,
+    get lastRadius() { return radius; },
+    dispose() {
+      scene.remove(group);
+      shell.dispose();
+      band.dispose();
+      boxGeo.dispose();
+    },
+  };
+}
