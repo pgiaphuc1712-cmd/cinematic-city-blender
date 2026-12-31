@@ -236,3 +236,17 @@ Also ported and honest: the district surface list `Y2`, the arena/ring radii, an
 grid at the prototype's 16 m cell. **Not recovered:** `K2`'s region-base term (`X2`) lives in a
 script block of `nine-districts.html` that wasn't in the extracted `game.js`; it is omitted
 (base 0) and recorded here rather than replaced by an invented number.
+
+### Boot-order bugs found from your screenshot
+
+The on-screen failure panel paid for itself immediately: your run reported
+`THREE.Renderer: .render() called before the backend is initialized`.
+
+1. **`renderer.init()` is asynchronous and nothing awaited it.** three refuses to draw until it
+   resolves, and the refusal surfaces from inside `RenderPipeline.render()` → `QuadMesh.render()`,
+   deep in the post chain. The app now exposes `night.ready`, waits for it before starting the
+   loop, and `render()` reports whether it actually drew instead of silently no-opping.
+2. **A post-processing node your driver rejects no longer costs the game.** The first failed
+   `pipeline.render()` now strips the chain to the scene pass and keeps driving, with a warning
+   naming the reason and stating that the picture is ungraded — so a shader incompatibility
+   degrades the look instead of producing a black screen.

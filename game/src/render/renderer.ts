@@ -62,9 +62,18 @@ export interface NightRenderer {
   setFogColor(hex: number): void;
   setGrade(c: GradeControls): void;
   resize(w: number, h: number): void;
-  render(): void;
+  /** resolves when the GPU backend is ready — three refuses to render before this */
+  ready: Promise<void>;
+  /** false while the backend is still coming up, so the caller can say so instead of drawing */
+  render(): boolean;
+  /** called if the post chain fails on this driver and the renderer falls back to plain output */
+  onDegrade(cb: (reason: string) => void): void;
+  /** true once the post chain has been dropped — the picture is then NOT the graded one */
+  readonly degraded: boolean;
   dispose(): void;
   stats(): { calls: number; tris: number; backend: string };
+  /** why the post chain was dropped, if it was */
+  readonly degradeReason: string;
 }
 
 /** hash-based value noise; cheap, backend-stable, no texture fetch needed for grain */
@@ -129,6 +138,16 @@ export function createNightRenderer(
   // only 4 — which is why the MSAA row is labelled "applies at startup".
   const samples = boot.msaa > 0 ? 4 : 0;
   const renderer = new THREE.WebGPURenderer({ canvas, antialias: samples > 0, samples, alpha: false });
+
+  // The backend initialises asynchronously. three refuses to draw before it is done
+  // ("THREE.Renderer: .render() called before the backend is initialized"), and the refusal
+  // comes out of RenderPipeline.render() → QuadMesh.render(), i.e. deep inside the post chain,
+  // so the loop must not start until `ready` resolves.
+  let initialised = false;
+  let degraded = false;
+  let degradeReason = '';
+  let degradeCb: ((reason: string) => void) | null = null;
+  const ready = renderer.init().then(() => { initialised = true; });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(window.innerWidth, window.innerHeight, false);
   // The grade applies ACES itself (it has to: the filmic curve must be the last thing that
@@ -226,6 +245,13 @@ export function createNightRenderer(
     pipeline.needsUpdate = true;
   }
 
+  /** Drop every post-processing node and render the scene straight to the canvas. */
+  function stripPostChain() {
+    scenePass.setMRT(mrt({ output } as never));   // key must stay 'output' for getTextureNode
+    pipeline.outputNode = renderOutput(scenePass.getTextureNode('output'));
+    pipeline.needsUpdate = true;
+  }
+
   function applyQuality(t: QualityTier, override?: QualityPreset) {
     const p = override ?? QualityPresets[t];
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2) * Math.min(p.renderScale, 1));
@@ -253,7 +279,7 @@ export function createNightRenderer(
   applyQuality(tier);
 
   return {
-    renderer, camera, pipeline,
+    renderer, camera, pipeline, ready,
     /** The preset in force — asset loading reads anisotropy and lodBias from here. */
     get preset() { return current; },
     /** Weather hook: author this weather's fog density; the Volumetric Fog row scales it. */
@@ -279,7 +305,25 @@ export function createNightRenderer(
       camera.updateProjectionMatrix();
       renderer.setSize(w, h, false);
     },
-    render() { pipeline.render(); },
+    render() {
+      if (!initialised) return false;
+      if (degraded) { pipeline.render(); return true; }
+      try {
+        pipeline.render();
+      } catch (err) {
+        // A post-processing node that a given driver rejects must not cost the player the whole
+        // game: strip the chain down to the scene and keep driving, and say so out loud.
+        degraded = true;
+        degradeReason = err instanceof Error ? err.message : String(err);
+        stripPostChain();
+        pipeline.render();
+        degradeCb?.(degradeReason);
+      }
+      return true;
+    },
+    onDegrade(cb) { degradeCb = cb; },
+    get degraded() { return degraded; },
+    get degradeReason() { return degradeReason; },
     dispose() { pipeline.dispose(); renderer.dispose(); },
     stats() {
       return {

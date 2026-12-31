@@ -48,8 +48,11 @@ interface App {
   fps: { v: number; acc: number; n: number };
 }
 
+let diagRef: ReturnType<typeof createDiag> | null = null;
+
 async function boot() {
   const diag = createDiag();          // first thing: failures before this point are invisible
+  diagRef = diag;
   const canvas = document.getElementById('stage') as HTMLCanvasElement | null;
   if (!canvas) throw new Error('#stage canvas missing');
   const status = document.getElementById('status')!;
@@ -62,6 +65,11 @@ async function boot() {
 
   const scene = new Scene();
   const renderer = createNightRenderer(canvas, tier, scene);
+  setStatus('Waiting for the GPU…');
+  await renderer.ready;               // three will not render until the backend is initialised
+  renderer.onDegrade((reason) => {
+    diag.warn(`Post-processing is disabled on this driver, so the picture is ungraded.\n${reason}`);
+  });
   const rig = buildNightRig(scene, QualityPresets[tier]);
 
   setStatus('Building greybox circuit…');
@@ -142,6 +150,7 @@ async function boot() {
     cityView.cull(0, 0, 2000 - renderer.preset.lodBias * 520);
   });
 
+  let gpuWarned = false;
   let devOn = false;
   let devEdge = false;
   diag.backend(renderer.stats().backend);
@@ -251,10 +260,12 @@ async function boot() {
       weatherDim: w.dim,
       weatherWhite: w.white,
     });
-    renderer.render();
-    {
+    if (renderer.render()) {
       const st = renderer.stats();
       diag.tick(st.calls, st.tris);
+    } else if (!gpuWarned) {
+      gpuWarned = true;
+      diag.warn('The GPU backend has not finished initialising, so nothing was drawn.');
     }
 
     hudAcc += dt;
@@ -364,4 +375,6 @@ boot().catch((err) => {
   console.error(err);
   const el = document.getElementById('status');
   if (el) el.textContent = `Failed to start: ${String(err)}`;
+  // Same visible surface as a frame failure: an init error must not be console-only.
+  diagRef?.fatal(err);
 });
