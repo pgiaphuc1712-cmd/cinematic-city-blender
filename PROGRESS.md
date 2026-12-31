@@ -292,3 +292,34 @@ Two things worth knowing:
 *listened to*. 21 tests cover the parameter layer (levels, monotonicity, NaN guards, the sourced
 table); the graph itself needs your ears. Audio arms on the first key press or click — browsers
 require a gesture — and the game is fully playable if it never arrives.
+
+### There is a field now — rival AI and race positions
+
+`game/src/game/rivals.ts`. Rivals drive the **same `Vehicle` simulation** as the player, so they
+are beatable, not scripted: no catch-up, no rubber-banding, no teleporting.
+
+- **Pace plan** from the circuit's own curvature, `v = sqrt(a_lat / ω)`, then a backward sweep
+  using `v² = v₀² + 2ad` so braking is started early enough, twice, so a fast car's braking
+  distance propagates through a whole corner complex.
+- **Controller** is pure pursuit with a speed-scaled, *capped* look-ahead, a per-rival line bias
+  plus an outside-of-corner bias, yaw-rate damping, and handbrake only when it is slow enough to
+  survive it. Measured result: mean 30.5 m/s around the greybox circuit with a peak lateral offset
+  of 7.07 m on a 14 m wide track — a wheel on the painted edge, not a barrier visit.
+- **Grip budget is measured, not assumed.** Probing this simulation gives ~1.0–1.17 g peak lateral
+  near 22 m/s, falling with speed, so the plan's budget is deliberately conservative.
+- **Self-calibration was built, measured, and removed.** Driving the car and slowing the corners
+  where it ran wide cost 110 ms per rival and measured *worse* (peak lateral 7.07 → 9.44 m, mean
+  speed 30.5 → 28.6 m/s): a slower plan moves the braking point into the corner, braking eats
+  lateral grip through the friction circle, and the car understeers wider. Documented in the source
+  so it doesn't come back as an "improvement".
+- **TIME CUT now has something to slow down**: the field is stepped on the world clock, so rivals,
+  rain and camera ease out while your car keeps answering at full rate — which is what the ability
+  was always meant to be.
+- **Positions** sort by lap then progress, shown as `P2` plus a gap to the leader.
+
+One more instrumentation lesson: my first "did the rival stay on the road?" measurement used
+`track.progress()`, which reports the **nearest** centreline point — at a hairpin the other arm of
+the circuit is genuinely nearer, and it reported a phantom 9.4 m excursion for a car sitting on the
+tarmac. Lateral error and lap progress now come from a monotonic `followIndex()` search with a
+tight ±4-point window (a loose ±14 window is ±56 m, wide enough to switch arms — which is how the
+same bug first appeared). The player's lap counter uses it too, so a hairpin can't fire a false lap.

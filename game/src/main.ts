@@ -13,7 +13,7 @@
 import { BoxGeometry, Color, InstancedMesh, MathUtils, MeshStandardMaterial, Object3D, PerspectiveCamera, Scene, Vector3 } from 'three/webgpu';
 import { CARS, CAR_IDS } from './core/cars.ts';
 import { FIXED_DT, Vehicle, type CarState } from './core/physics.ts';
-import { buildTestTrack, type TestTrack } from './core/track.ts';
+import { buildTestTrack, followIndex, type TestTrack } from './core/track.ts';
 import { buildCity, ColliderWorld, createWorldSurface } from './core/world.ts';
 import { buildCityView, buildTerrainMesh } from './render/cityView.ts';
 
@@ -27,6 +27,7 @@ import { createWeatherFx, createNeonLightPool, type NeonAnchor } from './render/
 import { createHud } from './ui/hud.ts';
 import { createDiag } from './ui/diag.ts';
 import { createCarAudio } from './game/audio.ts';
+import { createRivalAI, gapMetres, positionOf, rivalRoster, standings } from './game/rivals.ts';
 import { idleInput } from './core/types.ts';
 import './style.css';
 
@@ -84,6 +85,43 @@ async function boot() {
 
   setStatus('Raising the nine districts…');
   const surface = createWorldSurface(track, { buildings: [], colliders: emptyColliders() });
+
+  // ── the field ───────────────────────────────────────────────────────────────────────
+  // Rivals drive the same Vehicle as the player, so they are beatable rather than scripted.
+  // Grid slots are measured back along the centreline from the player's own start point and
+  // alternated across the width, which is why nobody spawns inside anybody else.
+  const nPts = track.pts.length;
+  const gridFrom = 4;
+  const profiles = rivalRoster(
+    CAR_IDS.filter((c) => c !== carId),
+    Object.fromEntries(CAR_IDS.map((c) => [c, CARS[c].name])),
+    3,
+  );
+  const field = profiles.map((profile, i) => {
+    const rs = CARS[profile.carId];
+    const slotIdx = (gridFrom - (i + 1) * 10 + nPts) % nPts;
+    const slot = track.pts[slotIdx];
+    const off = (i % 2 === 0 ? 1 : -1) * track.width * 0.22;
+    const sim = new Vehicle(rs);
+    sim.reset(
+      slot.x + slot.nx * off, slot.z + slot.nz * off,
+      Math.atan2(slot.dirX, slot.dirZ), slot.y + rs.gearing.wheelRadiusM + 0.2,
+    );
+    const ai = createRivalAI(track, rs, profile, 1000 + i * 77);
+    const view = proxyCar(rs);        // real model streams in below; a blank grid is not OK
+    scene.add(view.root);
+    return { profile, spec: rs, sim, ai, view, idx: slotIdx, lap: 0, t: 0 };
+  });
+
+  // The player's own GLB is already in; the rivals' arrive after, so the grid is never empty.
+  for (const r of field) {
+    loadCar(r.spec, `${ASSET_BASE}${r.spec.id}.glb`)
+      .then((m) => { scene.remove(r.view.root); r.view = m; scene.add(m.root); })
+      .catch(() => { /* the proxy stays */ });
+  }
+  let playerIdx = gridFrom;
+  let playerLap = 0;
+  let playerT = gridFrom / (nPts - 1);
   const city = buildCity({ clearance: surface.clearance, radius: 1750, cell: 78 });
   const cityView = buildCityView(city, scene);
   scene.add(buildTerrainMesh((x, z) => Math.max(0, surface.distRoad(x, z))));
@@ -182,6 +220,12 @@ async function boot() {
     app.fps.acc += dt; app.fps.n++;
     if (app.fps.acc > 0.5) { app.fps.v = app.fps.n / app.fps.acc; app.fps.acc = 0; app.fps.n = 0; }
 
+    const rows = [
+      { id: 'player', name: spec.name, lap: playerLap, t: playerIdx / (nPts - 1) },
+      ...field.map((r) => ({ id: r.profile.id, name: r.profile.name, lap: r.lap, t: r.t })),
+    ];
+    const ordered = standings(rows);
+
     const edges = input.pollEdges();
     if (edges.has('camera')) camRig.cycle();
     if (edges.has('restart')) {
@@ -200,6 +244,7 @@ async function boot() {
     let loudestLanding = 0;
     let shiftDir: 0 | 1 | -1 = 0;
     const maxSteps = 12;                     // never let a stall cascade into a spiral
+    const s0 = sim.s;
     while (app.clock.acc >= FIXED_DT && steps < maxSteps) {
       sim.step(inp, FIXED_DT, {
         ground: worldGround,
@@ -207,6 +252,21 @@ async function boot() {
         wetness: WEATHER[app.weather].wetness,
         wind: WEATHER[app.weather].wind,
       });
+      // TIME CUT scales the WORLD clock, which is what the brief asks for: the field, the rain
+      // and the camera ease out while the player's own car keeps answering at full rate.
+      const wdt = FIXED_DT * (1 - 0.72 * s0.timeCut);
+      for (const r of field) {
+        r.sim.step(r.ai.step(r.sim.s, wdt), wdt, {
+          ground: worldGround, walls: worldWalls,
+          wetness: WEATHER[app.weather].wetness, wind: WEATHER[app.weather].wind,
+        });
+        r.idx = followIndex(track, r.idx, r.sim.s.x, r.sim.s.z);
+        const rt = r.idx / (nPts - 1);
+        if (r.t > 0.85 && rt < 0.15) r.lap++;
+        else if (r.t < 0.15 && rt > 0.85) r.lap--;
+        r.t = rt;
+      }
+
       const ev = sim.events;
       if (Math.abs(ev.impact) > loudestImpact) loudestImpact = Math.abs(ev.impact);
       if (ev.shifted) shiftDir = ev.shifted;
@@ -235,6 +295,15 @@ async function boot() {
     );
 
     // ── lap timing on the centreline parameter: crossing t wrap == a lap ────────────
+    // Monotonic index rather than progress(): the nearest-point search can report the OTHER arm
+    // of a circuit that doubles back, which would fire a false lap.
+    playerIdx = followIndex(track, playerIdx, s.x, s.z);
+    {
+      const pt = playerIdx / (nPts - 1);
+      if (playerT > 0.85 && pt < 0.15) playerLap++;
+      else if (playerT < 0.15 && pt > 0.85) playerLap--;
+      playerT = pt;
+    }
     const prog = track.progress(s.x, s.z);
     if (prog.t < prevT - 0.7) {
       const lap = now / 1000 - lapStart;
@@ -293,6 +362,8 @@ async function boot() {
       weatherDim: w.dim,
       weatherWhite: w.white,
     });
+    for (const r of field) r.view.update(r.sim.s, dt);
+
     if (renderer.render()) {
       const st = renderer.stats();
       diag.tick(st.calls, st.tris);
@@ -310,6 +381,8 @@ async function boot() {
         drift: s.drift, slip: Math.abs(s.slipR), offTrack: prog.dist > track.width / 2 + 2.6,
         lap: bestLap, lapProgress: prog.t, fps: app.fps.v,
         camera: camRig.view, car: spec.name, weather: app.weather,
+        position: positionOf(rows, 'player'),
+        gapTo: gapMetres(ordered[0], rows.find((w) => w.id === 'player')!, track.length),
         pad: input.padConnected, padName: input.padName, backend: renderer.stats().backend,
         tris: renderer.stats().tris, calls: renderer.stats().calls, drawn,
       });

@@ -19,6 +19,10 @@ export interface HudData {
   lap: number; lapProgress: number; fps: number;
   camera: string; car: string; weather: string; padName?: string;
   pad: boolean; backend: string; tris: number; calls: number; drawn?: number;
+  /** race standing, when there is a field on the circuit */
+  position?: { p: number; n: number };
+  /** metres back to the leader */
+  gapTo?: number;
 }
 
 export interface Hud {
@@ -73,6 +77,7 @@ export function createHud(root = document.body): Hud {
   // ── top-left lap / condition
   el('hud-lap', 'lap', `
     <div class="lapline"><b id="hud-lap">--:--.---</b><small id="hud-prog"></small></div>
+    <div class="posline"><b id="hud-pos">P1</b><small id="hud-gap"></small></div>
     <div class="cond" id="hud-cond"></div>
     <div class="warn" id="hud-warn"></div>`);
 
@@ -106,6 +111,7 @@ export function createHud(root = document.body): Hud {
   const nitEl = q('hud-nit'), cutEl = q('hud-cut'), cutCEl = q('hud-cut-c');
   const driftEl = q('hud-drift'), driftV = q('hud-drift-v');
   const lapEl = q('hud-lap'), progEl = q('hud-prog'), condEl = q('hud-cond'), warnEl = q('hud-warn');
+  const posEl = q('hud-pos'), gapEl = q('hud-gap');
   const padEl = q('hud-pad'), fpsEl = q('hud-fps'), beEl = q('hud-backend'), drawEl = q('hud-draw'), camEl = q('hud-cam');
   const whHint = q('hud-whhint');
   const speedEl = kmhEl.parentElement as HTMLElement;
@@ -199,6 +205,13 @@ export function createHud(root = document.body): Hud {
       lapEl.textContent = fmt(d.lap);
       progEl.textContent = `${Math.round(d.lapProgress * 100)}%`;
       warnEl.textContent = d.offTrack ? 'OFF TRACK' : '';
+      if (d.position) {
+        posEl.textContent = `P${d.position.p}`;
+        posEl.title = `${d.position.n} cars on the circuit`;
+        gapEl.textContent = d.gapTo !== undefined && d.gapTo > 0.5
+          ? `+${(d.gapTo / 1000).toFixed(2)} km to leader`
+          : 'LEADER';
+      }
       condEl.textContent = WEATHER[d.weather as WeatherId]?.label ?? d.weather;
       // Keyboard is always live; a missing pad is not an error, so it must not read like one.
       padEl.textContent = d.pad ? `gamepad: connected (${d.padName ?? 'standard gamepad'})` : 'keyboard · WASD ready · no pad';

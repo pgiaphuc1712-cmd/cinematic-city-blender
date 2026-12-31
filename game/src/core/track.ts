@@ -320,6 +320,40 @@ function turnRate(pts: TrackPoint[], i: number) {
   return Math.atan2(cross, dot) / (8 * 4);
 }
 
+/**
+ * Which centreline index is a moving object ACTUALLY on, given where it was last frame.
+ *
+ * `progress()` finds the nearest point in the whole circuit, which is the wrong question on a
+ * track that doubles back: at a hairpin the other arm of the circuit is genuinely nearer than the
+ * point you are driving past, so its lateral offset and its progress read as nonsense (this
+ * measured a phantom 9.4 m "off track" for a car sitting on the tarmac). Searching forward from
+ * the previous index is both correct and cheaper, and it is what lap counting needs — a progress
+ * value that can jump arms would fire a false lap.
+ *
+ * The window is tight on purpose (±4 points ≈ ±16 m). At 1/120 s a car at 90 m/s moves 0.75 m, so
+ * a wide window buys nothing and costs everything: at a hairpin the other arm of the circuit is
+ * inside 50 m, and a loose window happily switches to it.
+ */
+export function followIndex(track: TestTrack, prev: number, x: number, z: number, maxStep = 4): number {
+  const pts = track.pts;
+  const n = pts.length;
+  let best = ((prev % n) + n) % n;
+  let bestD = Infinity;
+  for (let k = -maxStep; k <= maxStep; k++) {
+    const i = (((prev + k) % n) + n) % n;
+    const dx = pts[i].x - x, dz = pts[i].z - z;
+    const d = dx * dx + dz * dz;
+    if (d < bestD) { bestD = d; best = i; }
+  }
+  return best;
+}
+
+/** signed lateral offset of (x,z) from the centreline point at `idx` */
+export function latTo(track: TestTrack, idx: number, x: number, z: number): number {
+  const p = track.pts[idx];
+  return (x - p.x) * p.nx + (z - p.z) * p.nz;
+}
+
 function ribbon(pts: TrackPoint[], w: number, yOff = 0) {
   const g = new BufferGeometry();
   const pos: number[] = [];
