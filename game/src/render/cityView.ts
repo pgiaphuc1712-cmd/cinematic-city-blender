@@ -35,6 +35,8 @@ const SOURCED_LINEAR_TINT: Record<string, readonly number[]> = {
 
 import { ASPHALT, BRICK_ROUGHNESS, RUBBER_BLACK, WOOD_TANK, facadeColour } from '../core/manhattan.ts';
 import { roofDetails } from './rooftops.ts';
+import { REAL_MODEL_RADIUS_M, selectRealModels, type RealModelPlacement } from '../core/realModels.ts';
+import type { CityModels } from './cityModels.ts';
 import { FLOOR_HEIGHT_M, MIN_HEIGHT_FOR_WINDOWS, litFloors, windowStrip } from './windows.ts';
 
 export interface NeonAnchor { x: number; z: number; r: number; g: number; b: number }
@@ -46,6 +48,10 @@ export interface CityView {
   /** distance-cull against the camera; returns the number of blocks drawn */
   cull(camX: number, camZ: number, radius: number): number;
   readonly lastRadius: number;
+  /** instances of exported geometry drawn by the last `cull()` */
+  readonly realCount: number;
+  /** buildings that HAVE an exported asset available, drawn or not */
+  readonly modelCount: number;
   dispose(): void;
 }
 
@@ -106,13 +112,99 @@ export function buildTerrainMesh(
   return mesh;
 }
 
-export function buildCityView(city: City, scene: Scene): CityView {
+export function buildCityView(
+  city: City, scene: Scene,
+  models: CityModels | null = null,
+  opts: { modelRadius?: number; share?: number } = {},
+): CityView {
   const group = new Object3D();
   group.name = 'world.city';
   scene.add(group);
 
   const b = city.buildings;
   const boxGeo = new BoxGeometry(1, 1, 1);
+
+  // ---- real exported blocks, the near LOD ---------------------------------------
+  // `source/assets/*.py` geometry replaces a WHOLE lot, not one setback tier, so the generated boxes are
+  // first grouped by `Building.lot`: the first box of a run is the street wall (which owns the footprint)
+  // and the tallest is the parapet the asset has to reach.
+  const modelRadius = opts.modelRadius ?? REAL_MODEL_RADIUS_M;
+  const lotRuns: Array<{ anchor: number; idx: number[]; maxH: number } | undefined> = [];
+  for (let i = 0; i < b.length; i++) {
+    const id = b[i].lot;
+    if (id === undefined) continue;
+    let run = lotRuns[id];
+    if (!run) { run = { anchor: i, idx: [], maxH: 0 }; lotRuns[id] = run; }
+    run.idx.push(i);
+    if (b[i].h > run.maxH) run.maxH = b[i].h;
+  }
+  const candidates = lotRuns.filter(Boolean).map((run) => {
+    const p = b[run!.anchor];
+    return { bi: run!.anchor, kind: p.kind ?? 'slab', hx: p.hx, hz: p.hz, h: run!.maxH };
+  });
+  const placements: RealModelPlacement[] = models
+    ? selectRealModels(candidates, models.assets, { seed: city.seed ?? 0, share: opts.share })
+    : [];
+
+  const modelScale = new Float32Array(b.length * 3);
+  const modelRot = new Float32Array(b.length);
+  /** building index -> the lot's anchor building, so one distance test moves a whole block together. */
+  const anchorOf = new Int32Array(b.length).fill(-1);
+  for (let id = 0; id < lotRuns.length; id++) {
+    const run = lotRuns[id];
+    if (!run) continue;
+    for (const i of run.idx) anchorOf[i] = run.anchor;
+  }
+  for (const pl of placements) {
+    modelScale[pl.bi * 3] = pl.sx;
+    modelScale[pl.bi * 3 + 1] = pl.sy;
+    modelScale[pl.bi * 3 + 2] = pl.sz;
+    modelRot[pl.bi] = pl.rot ? Math.PI / 2 : 0;
+  }
+  /** which lots are inside the model radius right now — recomputed by `cull`, one entry per anchor. */
+  const drawReal = new Uint8Array(b.length);
+  /** Every tier of a modelled lot is marked, so the whole block disappears when its asset is drawn —
+   *  leaving the procedural street wall standing inside the exported one is the failure this prevents. */
+  const replaced = new Uint8Array(b.length);
+  for (const pl of placements) {
+    const run = lotRuns[b[pl.bi].lot ?? -1];
+    if (!run) continue;
+    for (const i of run.idx) replaced[i] = 1;
+  }
+
+  interface ModelTier {
+    body: InstancedMesh;
+    glow: InstancedMesh | null;
+    base: Float32Array;
+    owners: number[];
+  }
+  const tiers: ModelTier[] = [];
+  if (models) {
+    models.assets.forEach((asset, ai) => {
+      const owners = placements.filter((pl) => pl.asset === ai).map((pl) => pl.bi);
+      const cap = Math.max(1, owners.length);
+      const body = new InstancedMesh(asset.body, models.bodyMaterial, cap);
+      body.name = `city.model.${asset.name}`;
+      body.castShadow = true;
+      body.receiveShadow = true;
+      // The pane/sign lane emits, so it must not also cast: lit windows would print their own
+      // silhouette into the street below.
+      const glow = asset.glow ? new InstancedMesh(asset.glow, models.glowMaterial, cap) : null;
+      if (glow) glow.name = `city.glow.${asset.name}`;
+      const base = new Float32Array(cap * 16);
+      owners.forEach((bi, j) => {
+        const p = b[bi];
+        _o.position.set(p.x, 0, p.z);
+        _o.rotation.set(0, p.yaw + modelRot[bi], 0);
+        _o.scale.set(modelScale[bi * 3], modelScale[bi * 3 + 1], modelScale[bi * 3 + 2]);
+        _o.updateMatrix();
+        _o.matrix.toArray(base, j * 16);
+      });
+      body.count = 0;
+      if (glow) glow.count = 0;
+      tiers.push({ body, glow, base, owners });
+    });
+  }
 
   const shell = new InstancedMesh(
     boxGeo,
@@ -148,11 +240,27 @@ export function buildCityView(city: City, scene: Scene): CityView {
   // is a daytime shot; at midnight the honest number is much higher, and one rim per building reads
   // as a halo rather than as occupancy. Bands sit on a real floor pitch and are capped per building,
   // which is what keeps this in the thousands of instances instead of ~45,000.
-  const bands: Array<{ bi: number; y: number; crown: boolean }> = [];
+  const bands: Array<{ bi: number; y: number; crown: boolean; hx?: number; hz?: number; real?: boolean }> = [];
   for (let i = 0; i < b.length; i++) {
-    if (b[i].h < MIN_HEIGHT_FOR_WINDOWS) continue;
+    // A lot that has an exported asset uses the model-sized bands added below instead, so its procedural
+    // tiers never double up with them.
+    if (replaced[i] || b[i].h < MIN_HEIGHT_FOR_WINDOWS) continue;
     const floors = litFloors(b[i].h, 0, { seed: i * 977 + 7 });
     floors.forEach((y, k) => bands.push({ bi: i, y, crown: k === floors.length - 1 }));
+  }
+  // Real blocks keep the game's own lit floors. The exported window recesses do NOT survive decimation —
+  // measured: 2% of the baked triangles carry a glazed material, against a quarter of the source faces —
+  // so lighting a real building still needs the strip mesh, sized to the asset's plan rather than the
+  // lot's. This is the honest part of "load real buildings": they bring massing and roof plant, not glass.
+  if (models) {
+    for (const pl of placements) {
+      const asset = models.assets[pl.asset];
+      const floors = litFloors(asset.height * pl.sy, 0, { seed: pl.bi * 977 + 7 });
+      floors.forEach((y, k) => bands.push({
+        bi: pl.bi, y, crown: k === floors.length - 1, real: true,
+        hx: asset.width * pl.sx, hz: asset.depth * pl.sz,
+      }));
+    }
   }
 
   const strip = windowStrip();
@@ -220,7 +328,7 @@ export function buildCityView(city: City, scene: Scene): CityView {
     _o.rotation.set(0, p.yaw, 0);
     // 0.7 m proud of the facade and two thirds of a floor tall: flush with the wall it z-fights, and
     // a full-height band is a lit box rather than a storey of windows.
-    _o.scale.set(p.hx * 2 + 0.7, FLOOR_HEIGHT_M * 0.66, p.hz * 2 + 0.7);
+    _o.scale.set(entry.hx ?? p.hx * 2 + 0.7, FLOOR_HEIGHT_M * 0.66, entry.hz ?? p.hz * 2 + 0.7);
     _o.updateMatrix();
     _o.matrix.toArray(bandBase, j * 16);
     // Only the top band seeds a pooled light: every lit floor would put thousands of anchors in the
@@ -249,6 +357,10 @@ export function buildCityView(city: City, scene: Scene): CityView {
 
   if (shell.instanceColor) shell.instanceColor.needsUpdate = true;
   group.add(shell, band, tank, cooler);
+  for (const tier of tiers) {
+    group.add(tier.body);
+    if (tier.glow) group.add(tier.glow);
+  }
 
   let radius = 1900;
 
@@ -259,6 +371,19 @@ export function buildCityView(city: City, scene: Scene): CityView {
   const cull = (camX: number, camZ: number, r: number) => {
     radius = r;
     visible.fill(0);
+    // Decide the LOD BEFORE the shell pass: the shell loop reads `drawReal` to know which lots are being
+    // replaced, so computing it afterwards hid nothing (it saw the previous frame's zeros) and every
+    // modelled block drew both its own geometry and its procedural box.
+    if (tiers.length) {
+      drawReal.fill(0);
+      for (const tier of tiers) {
+        for (const owner of tier.owners) {
+          const p = b[owner];
+          const dx = p.x - camX, dz = p.z - camZ;
+          drawReal[owner] = dx * dx + dz * dz <= modelRadius * modelRadius ? 1 : 0;
+        }
+      }
+    }
     const shellArr = shell.instanceMatrix.array as Float32Array;
     let sn = 0;
     for (let i = 0; i < b.length; i++) {
@@ -266,6 +391,12 @@ export function buildCityView(city: City, scene: Scene): CityView {
       const reach = r + Math.hypot(p.hx, p.hz);      // by extent, so a big block does not vanish at its own edge
       const dx = p.x - camX, dz = p.z - camZ;
       if (dx * dx + dz * dz > reach * reach) continue;
+      // Two-level LOD: inside `modelRadius` an exported block is drawn as itself, and none of its
+      // procedural parts (shell, window bands, roof tanks, coolers) may be drawn — the asset carries
+      // its own glazing and its own roof plant. Outside it, the shell path takes over unchanged.
+      // The whole lot is judged from its anchor: judging each tier by its own distance would let a
+      // setback pop back to a box while the block under it is still the exported one.
+      if (replaced[i] === 1 && drawReal[anchorOf[i]] === 1) continue;
       visible[i] = 1;
       write(shellArr, shellBase, i, sn++);
     }
@@ -276,8 +407,10 @@ export function buildCityView(city: City, scene: Scene): CityView {
     let bn = 0;
     for (let j = 0; j < bands.length; j++) {
       // a floating cornice with no block under it is worse than no cornice: bands follow their
-      // own building's visibility, not the band index range
-      if (!visible[bands[j].bi]) continue;
+      // own building's visibility, not the band index range. Model bands follow the LOT's LOD decision
+      // instead, so they switch over with the geometry they sit on.
+      const entry = bands[j];
+      if (entry.real ? !drawReal[entry.bi] : !visible[entry.bi]) continue;
       write(bandArr, bandBase, j, bn++);
     }
     band.count = bn;
@@ -293,6 +426,25 @@ export function buildCityView(city: City, scene: Scene): CityView {
     }
     tank.count = tn;
     tank.instanceMatrix.needsUpdate = true;
+    for (const tier of tiers) {
+      const bodyArr = tier.body.instanceMatrix.array as Float32Array;
+      const glowArr = tier.glow ? tier.glow.instanceMatrix.array as Float32Array : null;
+      let mn = 0;
+      for (let j = 0; j < tier.owners.length; j++) {
+        if (!drawReal[tier.owners[j]]) continue;
+        write(bodyArr, tier.base, j, mn);
+        // The glow lane must land in the same slot as its building's body, so it gets the identical
+        // matrix rather than a second compulsion of the transform.
+        if (glowArr) write(glowArr, tier.base, j, mn);
+        mn++;
+      }
+      tier.body.count = mn;
+      tier.body.instanceMatrix.needsUpdate = true;
+      if (tier.glow) {
+        tier.glow.count = mn;
+        tier.glow.instanceMatrix.needsUpdate = true;
+      }
+    }
     const coolArr = cooler.instanceMatrix.array as Float32Array;
     let cn = 0;
     for (let j = 0; j < coolers.length; j++) {
@@ -311,6 +463,8 @@ export function buildCityView(city: City, scene: Scene): CityView {
     anchors,
     cull,
     get lastRadius() { return radius; },
+    get realCount() { return tiers.reduce((n, tier) => n + tier.body.count, 0); },
+    modelCount: placements.length,
     dispose() {
       scene.remove(group);
       shell.dispose();
@@ -318,6 +472,9 @@ export function buildCityView(city: City, scene: Scene): CityView {
       stripTex.dispose();
       tankGeo.dispose();
       boxGeo.dispose();
+      // The InstancedMeshes are disposed, the geometries and materials they point at are NOT: they belong
+      // to `models`, which the caller owns and disposes once for every view.
+      for (const tier of tiers) { tier.body.dispose(); tier.glow?.dispose(); }
     },
   };
 }

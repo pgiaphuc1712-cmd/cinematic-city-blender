@@ -48,7 +48,8 @@ export const MAX_LIT_FLOORS = 5;
 // module actually feeds it (`c * 7 + seed` for c = 0..23) it lit only 4 of 24 cells when asked for
 // 34% — the strip came out patchy and the occupancy was simply wrong. Measured over 96 cells the
 // finalizer lands within a couple of percent of the requested fraction for every seed tried.
-function hash01(n: number): number {
+/** murmur3's finalizer: cheap, and unlike an LCG it does not bias a 24-cell draw (see test/windows.spec.ts). */
+export function hash01(n: number): number {
   let x = (n ^ 0x9e3779b9) >>> 0;
   x = Math.imul(x ^ (x >>> 15), 0x85ebca6b);
   x = Math.imul(x ^ (x >>> 13), 0xc2b2ae35);

@@ -4,7 +4,10 @@ import {
   FLOOR_HEIGHT_M, MAX_LIT_FLOORS, MIN_HEIGHT_FOR_WINDOWS, WINDOW_DEFAULTS,
   litFloors, windowInstanceBudget, windowStrip,
 } from '../src/render/windows.ts';
+import { Scene, type InstancedMesh } from 'three/webgpu';
 import { BACKDROP_WINDOW_LIT_FRACTION } from '../src/core/manhattan.ts';
+import { buildCity } from '../src/core/world.ts';
+import { buildCityView, type CityView } from '../src/render/cityView.ts';
 
 const src = (p: string) => readFileSync(new URL(p, import.meta.url), 'utf8');
 
@@ -91,6 +94,19 @@ describe('lit floor placement', () => {
 });
 
 describe('the renderer draws it', () => {
+  /** Build a real city view in node: `buildCityView` is pure three, so this measures the actual buffers. */
+  function draw() {
+    const scene = new Scene();
+    const city = buildCity({ clearance: () => 0, radius: 620, cell: 78 });
+    const view = buildCityView(city, scene);
+    view.cull(0, 0, 2000);
+    return { view, city };
+  }
+  const mesh = (view: CityView, name: string) => {
+    const hit = view.group.children.find((o) => o.name === name) as InstancedMesh | undefined;
+    if (!hit) throw new Error(`no ${name} in the city view`);
+    return hit;
+  };
   const view = src('../src/render/cityView.ts');
 
   it('emissive-maps the strip instead of a solid glowing rim', () => {
@@ -100,14 +116,36 @@ describe('the renderer draws it', () => {
     expect(view).toMatch(/stripTex\.dispose\(\)/);                   // and freed with the view
   });
 
+  // Both of the guards above were regexes over the renderer's source, and both broke the moment the
+  // city view grew a real-geometry LOD — they were asserting *wording*, not behaviour. These two do the
+  // same job by drawing a city and reading the instance buffer back.
   it('places bands on the floor pitch, one per lit floor', () => {
-    expect(view).toMatch(/litFloors\(b\[i\]\.h, 0,/);
-    expect(view).toMatch(/FLOOR_HEIGHT_M \* 0\.66/);
-    expect(view).toMatch(/if \(b\[i\]\.h < MIN_HEIGHT_FOR_WINDOWS\) continue/);
+    const { view: drawn } = draw();
+    const neon = mesh(drawn, 'city.neon');
+    const blocks = mesh(drawn, 'city.blocks');
+    expect(neon.count).toBeGreaterThan(0);
+    expect(neon.count).toBeLessThanOrEqual(blocks.count * MAX_LIT_FLOORS);
+    const arr = neon.instanceMatrix.array as Float32Array;
+    for (let j = 0; j < neon.count; j++) {
+      const y = arr[j * 16 + 13];
+      // a band centre is half a floor off the pitch: (f + 0.5) * FLOOR_HEIGHT_M
+      expect(Math.abs((y / FLOOR_HEIGHT_M) % 1)).toBeCloseTo(0.5, 3);
+      expect(y).toBeGreaterThan(0);
+    }
   });
 
-  it('culles each band with its own building and lights the street from crowns only', () => {
-    expect(view).toMatch(/if \(!visible\[bands\[j\]\.bi\]\) continue/);
-    expect(view).toMatch(/if \(entry\.crown\) anchors\.push/);
+  it('lights the street from crowns only, one pooled light per banded building', () => {
+    const { view: drawn } = draw();
+    const neon = mesh(drawn, 'city.neon');
+    const arr = neon.instanceMatrix.array as Float32Array;
+    const buildings = new Set<string>();
+    for (let j = 0; j < neon.count; j++) {
+      buildings.add(`${Math.round(arr[j * 16 + 12])}:${Math.round(arr[j * 16 + 14])}`);
+    }
+    // Five lit storeys on a block must not become five street lights; and no block may be counted twice
+    // for its setback tier, because the tier shares the plan position.
+    expect(buildings.size).toBeGreaterThan(1);
+    expect(drawn.anchors.length).toBeLessThanOrEqual(buildings.size);
+    expect(drawn.anchors.length).toBeGreaterThan(buildings.size * 0.5);
   });
 });

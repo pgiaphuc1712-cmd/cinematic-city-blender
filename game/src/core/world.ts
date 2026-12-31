@@ -371,12 +371,20 @@ export interface Building {
   district: number;
   /** archetype key from core/manhattan.ts, so the renderer can pick a facade per style */
   kind?: string;
+  /**
+   * Index of the lot this box came from, or undefined for the sprawl generator. Setback tiers of one
+   * block share it, which is what lets a real exported asset replace a whole building rather than one
+   * of its steps.
+   */
+  lot?: number;
   /** linear-ish neon tint for the facade band and the pooled light */
   r: number; g: number; b: number;
 }
 
 export interface City {
   buildings: Building[];
+  /** the seed the generator actually used, so the renderer can re-derive the same decisions */
+  seed?: number;
   /** deterministic from `seed`: the same map on every machine */
   colliders: ColliderWorld;
 }
@@ -448,15 +456,17 @@ export function buildCity(opts: {
   const colliders = new ColliderWorld();
 
   if ((opts.mode ?? 'manhattan') === 'manhattan') {
+    let lotIndex = 0;
     for (const lot of manhattanLots({ seed, radius, clearance: opts.clearance })) {
       const district = districtAt(lot.x, lot.z);
+      const lotId = lotIndex++;
       const tint = PALETTE[district % PALETTE.length];
       const jitter = 0.72 + rand() * 0.45;
       const tiers = tiersOf(lot);
       for (const tier of tiers) {
         buildings.push({
           x: lot.x, z: tier.z, hx: tier.hx, hz: tier.hz, h: tier.h, yaw: 0, district,
-          kind: lot.kind,
+          kind: lot.kind, lot: lotId,
           r: tint[0] * jitter, g: tint[1] * jitter, b: tint[2] * jitter,
         });
         // One collider per tier, each with the top of the box it draws. Colliding a stepped block as
@@ -468,7 +478,7 @@ export function buildCity(opts: {
         });
       }
     }
-    return { buildings, colliders };
+    return { buildings, colliders, seed };
   }
 
   for (let gx = -radius; gx <= radius; gx += cell) {
@@ -531,7 +541,7 @@ export function buildCity(opts: {
       });
     }
   }
-  return { buildings, colliders };
+  return { buildings, colliders, seed };
 }
 
 /** prototype `iu`: small deterministic PRNG so the skyline is identical on every machine */

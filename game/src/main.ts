@@ -16,6 +16,7 @@ import { FIXED_DT, Vehicle, type CarState } from './core/physics.ts';
 import { buildTestTrack, followIndex, type TestTrack } from './core/track.ts';
 import { buildCity, ColliderWorld, createWorldSurface } from './core/world.ts';
 import { buildCityView, buildTerrainMesh } from './render/cityView.ts';
+import { loadCityModels } from './render/cityModels.ts';
 
 const emptyColliders = () => new ColliderWorld();
 import { createNightRenderer, buildNightRig, QualityPresets, type NightRenderer } from './render/renderer.ts';
@@ -24,6 +25,7 @@ import { createInput } from './game/input.ts';
 import { createCameraRig } from './game/camera.ts';
 import { WEATHER, type WeatherId } from './game/weather.ts';
 import { createWeatherFx, createNeonLightPool, type NeonAnchor } from './render/weatherFx.ts';
+import { REAL_MODEL_RADIUS_M } from './core/realModels.ts';
 import { createHud } from './ui/hud.ts';
 import { createDiag } from './ui/diag.ts';
 import { createCarAudio } from './game/audio.ts';
@@ -179,7 +181,7 @@ async function boot() {
   minimap.setTrack(track.pts);
   document.body.appendChild(minimap.canvas);
   const city = buildCity({ clearance: surface.clearance, radius: 1750, cell: 78 });
-  const cityView = buildCityView(city, scene);
+  let cityView = buildCityView(city, scene);
   scene.add(buildTerrainMesh((x, z) => Math.max(0, surface.distRoad(x, z))));
 
   // a starter grid of emissive pylons: reference geometry close to the car is what sells
@@ -187,7 +189,25 @@ async function boot() {
   // Their positions and colours double as the anchors for the pooled dynamic lights, so the
   // Dynamic Lights row has something real to ration.
   const neon: NeonAnchor[] = addRoadsideNeon(scene, track);
-  for (const a of cityView.anchors) neon.push(a);
+  let cityAnchors = cityView.anchors;
+  for (const a of cityAnchors) neon.push(a);
+
+  // The city first draws as procedural boxes; if `game/assets/city/` has been baked from the repo's own
+  // Blender modules (tools/export_manhattan.py), the near buildings are swapped for that real geometry a
+  // moment later. Loading happens AFTER the first frame is drawn rather than before it, because the
+  // archives are ~7 MB and a menu that waits on them is a menu that feels broken. The neon anchors are
+  // appended at the end of the array, so replacing them in place keeps the light pool's indices valid.
+  if (typeof fetch === 'function') {
+    void loadCityModels().then((models) => {
+      if (!models) return;
+      const next = buildCityView(city, scene, models, { modelRadius: REAL_MODEL_RADIUS_M });
+      for (const a of cityAnchors) { const k = neon.indexOf(a); if (k >= 0) neon.splice(k, 1); }
+      cityView.dispose();
+      cityView = next;
+      cityAnchors = next.anchors;
+      for (const a of cityAnchors) neon.push(a);
+    }).catch(() => { /* keep the procedural city */ });
+  }
   const fx = createWeatherFx(scene);
   const lights = createNeonLightPool(scene, neon);
 

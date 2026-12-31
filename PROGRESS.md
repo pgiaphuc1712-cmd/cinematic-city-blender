@@ -710,3 +710,82 @@ Two habits this section is really about:
 Suite: **355**; one falsification note for honesty — my first "varies per building" test compared three
 seeds, all three of which happened to return no pieces, so it was asserting nothing until it failed.
 It now samples 30 seeds and requires several distinct shapes plus at least one non-empty roof.
+
+## 2026-12-31 — the Blender bridge: real buildings, and the LOD that carries them
+
+First, a correction to something I asserted twice: **`bpy` does run here.** The PyPI wheel matches this
+interpreter (cp311) and installs in a venv; it only fails to import because the container lacks libXrender,
+libXfixes, libxkbcommon, libXi, libSM, libICE and libGL — and none of them is ever *called* in background
+mode. `source/tools/make_xstub.py` compiles empty exports for the ~17 `glX*`/`_X*` symbols, copies the object under
+each missing library name, and loops until `import bpy` succeeds. Seven libraries and seventeen symbols,
+then `BLENDER 5.0.1`. I had concluded "no Blender here" from a missing binary on PATH and stopped looking.
+
+With that open, `source/assets/*.py` can be *executed* instead of read for numbers:
+
+```
+LD_LIBRARY_PATH=/tmp/xstub ~/blendenv/bin/python source/tools/export_manhattan.py --budget 40000
+shopfront: 52,664 tris  41.7 x 63.7 x 15.3 m  3.9 MB  82 materials
+brickblock: 54,706 tris 37.5 x 55.0 x 74.4 m  4.3 MB  53 materials
+tower:      5,268 tris  51.4 x 112.1 x 127.9 m 0.3 MB  13 materials
+```
+
+The tower comes out 127.9 m against the brief's 126.5 m parapet, which is the check that the pipeline is
+honest rather than merely running.
+
+**Three bugs the export found, not the tests.** (1) 16 MB of the 20 MB in one block was embedded 4K ad
+plates — Blender 5's exporter has no texture-size option, so images are resized in the file and re-encoded
+JPEG. (2) Blender refuses to apply a modifier to multi-user data: the asset modules place *linked
+duplicates* (one mesh, many objects) to hold 7.5 M triangles, so every object needs its own copy first.
+(3) Running a factory reset between collections broke the next one — `kit_roof` caches meshes across
+modules and purging orphans frees structs the cache still holds (`StructRNA of type Mesh has been removed`).
+
+**The one that mattered:** at a uniform 40 k budget, glazing survived as **0.3 %** of triangles. Decimation
+eats precisely the thing that made these assets worth loading — a facade is thousands of tiny window quads,
+and a chiller bank is not. So `decimate()` now weights by object name: roof plant (`KR_*`, `rtu`,
+`condenser`, `tank_*`) is cut ~3× harder than the shells, which took the pane share to 2 % of *baked*
+triangles (the manifest's 28 % counts faces-per-slot and overestimates — measured the difference with
+`bakeAsset` on the real files). Conclusion recorded where it belongs: **real geometry buys massing and roof
+plant, not windows**, so modelled lots keep the game's own lit-floor bands, re-sized to the asset's plan.
+
+On the game side, three modules:
+
+- `core/materials.ts` — the film's material *names* to albedo+roughness+draw lane, so an instanced mesh can
+  carry 80 materials' worth of art direction in two. Every row is a literal from `source/lib/mats/` and the
+  test parses them back out of the Python; it caught me inventing `paint_blue`'s roughness as 0.4 (it is .38).
+- `core/realModels.ts` — pure placement: which lot hosts which block, how far it may stretch (plan ±25–35 %,
+  height 0.6–1.9×), and a free quarter turn when the block is long and the lot is not.
+- `render/cityModels.ts` — GLB → two `BufferGeometry`s with vertex colours, plus a gate texture so per-pane
+  emission can vary: three's standard material multiplies `emissive` by `emissiveMap` but *not* by vertex
+  colour, so per-window variety has to be a UV into a small texture. Bloom stays gated to the MRT `emissive`
+  channel, so a `MeshBasicMaterial` shortcut would not have lit anything.
+
+`buildCityView(city, scene, models, { modelRadius })` is the LOD: inside `REAL_MODEL_RADIUS_M` (460 m) a lot
+draws its exported block and *none* of its procedural parts; outside, the shell, bands, tanks and coolers
+return. Coverage is measured, not hoped at: **96 of 1,814 lots** (brickblock 82, shopfront 14, tower 0,
+r1 2) because the film's blocks are 56 × 87 m and the generated lots are ~52 m square. `r1` is skipped at
+load — 4.7 MB for two buildings is not a boot-time trade — and the README says how to fix the real cause
+(export single buildings, not whole collections).
+
+Two more failure modes worth naming, both found by tests that were *nearly* right:
+
+- `selectRealModels` returned `{ bi: i }` — the candidate loop index — instead of `cand.bi`. Callers group by
+  lot first, so `i` is a lot number and `bi` a building number: every asset landed on the wrong box. The LOD
+  test only disagreed with itself once a second lot was added, which is why the fixture has three buildings
+  in two lots and not one of each.
+- `drawReal` was computed *after* the shell pass read it, so nothing was hidden and every modelled block drew
+  its real geometry **and** its procedural box. `cull()` now decides the LOD in its own first pass.
+
+`test/windows.spec.ts` lost its two source-regex guards and gained two buffer reads: it draws a city in
+node, walks `city.neon`'s instance matrices and asserts each band sits on the floor pitch (`(y / 3.7) % 1 ≈
+0.5`) and that the pooled lights count buildings, not storeys. The regexes had already broken once, on
+wording, while the behaviour they were meant to protect was fine.
+
+Suite: **392** across 24 files (was 355). Assets are gitignored, as every large binary in this repo is;
+`source/tools/README-blender.md` is the recipe.
+
+One more, for the record: `--only tower` rewrote `manifest.json` with a single entry, which the game reads
+as "the city is baked — with one building in it". The material-coverage test failed on the tower's 13
+materials against its own `> 20` floor, so the tool now merges into an existing manifest and only a full run
+is authoritative. It also cost me the tracked/untracked mistake: the scripts first landed in `tools/`, which
+this repository gitignores, and `git add -A` silently kept the bridge out of the commit. `git status` after
+staging is not optional.
