@@ -23,7 +23,25 @@ export interface HudData {
   position?: { p: number; n: number };
   /** metres back to the leader */
   gapTo?: number;
+  lapNumber?: number;
+  totalLaps?: number;
+  /** seconds on the lap in progress */
+  lapTime?: number;
+  /** 3/2/1 red lights, 0 = GO, -1 = not starting */
+  lights?: number;
+  phase?: 'grid' | 'countdown' | 'racing' | 'finished';
+  /** a car-to-car hit happened this frame */
+  contact?: boolean;
+  results?: { entry: { name: string; lap: number; best: number | null }; pos: number; gap: string }[] | null;
 }
+
+/** 0:09.500 style, and a fixed width so the digits do not shuffle as they tick */
+const fmtClock = (s: number | null): string => {
+  if (s === null || !Number.isFinite(s) || s <= 0) return '--:--.---';
+  const m = Math.floor(s / 60);
+  const r = s - m * 60;
+  return `${m}:${r < 10 ? '0' : ''}${r.toFixed(3)}`;
+};
 
 export interface Hud {
   update(d: HudData): void;
@@ -75,9 +93,10 @@ export function createHud(root = document.body): Hud {
     </div>`);
 
   // ── top-left lap / condition
-  el('hud-lap', 'lap', `
+  el('hud-lapbox', 'lap', `
     <div class="lapline"><b id="hud-lap">--:--.---</b><small id="hud-prog"></small></div>
     <div class="posline"><b id="hud-pos">P1</b><small id="hud-gap"></small></div>
+    <div class="lapcount"><span id="hud-lapno">LAP 1/3</span><small id="hud-cur">--:--.---</small></div>
     <div class="cond" id="hud-cond"></div>
     <div class="warn" id="hud-warn"></div>`);
 
@@ -110,8 +129,20 @@ export function createHud(root = document.body): Hud {
   const kmhEl = q('hud-kmh'), gearEl = q('hud-gear'), rpmEl = q('hud-rpm'), redEl = q('hud-redline');
   const nitEl = q('hud-nit'), cutEl = q('hud-cut'), cutCEl = q('hud-cut-c');
   const driftEl = q('hud-drift'), driftV = q('hud-drift-v');
+  const resultEl = document.createElement('div');
+  resultEl.className = 'results';
+  root.appendChild(resultEl);
+  // Re-triggered by removing the class and forcing a reflow: a state flag alone would only fire the
+  // animation the first time and then sit silent on every later hit.
+  const flashEl = document.createElement('div');
+  flashEl.className = 'flash';
+  root.appendChild(flashEl);
+  const lightsEl = document.createElement('div');
+  lightsEl.className = 'lights';
+  root.appendChild(lightsEl);
   const lapEl = q('hud-lap'), progEl = q('hud-prog'), condEl = q('hud-cond'), warnEl = q('hud-warn');
   const posEl = q('hud-pos'), gapEl = q('hud-gap');
+  const lapNoEl = q('hud-lapno'), curEl = q('hud-cur');
   const padEl = q('hud-pad'), fpsEl = q('hud-fps'), beEl = q('hud-backend'), drawEl = q('hud-draw'), camEl = q('hud-cam');
   const whHint = q('hud-whhint');
   const speedEl = kmhEl.parentElement as HTMLElement;
@@ -205,6 +236,18 @@ export function createHud(root = document.body): Hud {
       lapEl.textContent = fmt(d.lap);
       progEl.textContent = `${Math.round(d.lapProgress * 100)}%`;
       warnEl.textContent = d.offTrack ? 'OFF TRACK' : '';
+      if (d.lapNumber) lapNoEl.textContent = `LAP ${d.lapNumber}/${d.totalLaps ?? '?'}`;
+      if (d.lapTime !== undefined) curEl.textContent = fmtClock(d.lapTime);
+      if (d.contact) { flashEl.classList.remove('on'); void flashEl.offsetWidth; flashEl.classList.add('on'); }
+      lightsEl.classList.toggle('on', (d.lights ?? -1) >= 0 && d.phase === 'countdown');
+      lightsEl.textContent = (d.lights ?? -1) >= 0 && d.phase === 'countdown' ? String(d.lights) : '';
+      if (d.results) {
+        if (!resultEl.classList.contains('on')) {
+          resultEl.innerHTML = `<h2>CHEQUERED FLAG</h2><table>${d.results.map((r) =>
+            `<tr><td class="rp">${r.pos}</td><td>${r.entry.name}</td><td class="rg">${r.gap}</td><td class="rb">${fmtClock(r.entry.best)}</td></tr>`).join('')}</table><p>press <kbd>R</kbd> to race again</p>`;
+          resultEl.classList.add('on');
+        }
+      } else if (resultEl.classList.contains('on')) resultEl.classList.remove('on');
       if (d.position) {
         posEl.textContent = `P${d.position.p}`;
         posEl.title = `${d.position.n} cars on the circuit`;

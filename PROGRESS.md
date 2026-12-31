@@ -323,3 +323,42 @@ the circuit is genuinely nearer, and it reported a phantom 9.4 m excursion for a
 tarmac. Lateral error and lap progress now come from a monotonic `followIndex()` search with a
 tight ±4-point window (a loose ±14 window is ±56 m, wide enough to switch arms — which is how the
 same bug first appeared). The player's lap counter uses it too, so a hairpin can't fire a false lap.
+
+### It is a race now: contact, session, minimap
+
+Three additions between Phase 2 and Phase 5, all of them the kind of thing that makes "driving
+around a track" into something you can win or lose.
+
+**Car-to-car contact** (`game/src/game/contacts.ts`). Each car is an oriented rectangle from its own
+sourced length and width; the impulse is equal and opposite so nudging a rival nudges you back, and
+rotation comes from how far off the struck car's centreline the hit landed — a dead-centre shunt
+does not spin you, a quarter hit does.
+
+The geometry was rebuilt twice and the reason is worth recording:
+- first attempt, corner/nearest-face MTV: for two **same-width cars aligned nose to tail** (the
+  commonest racing contact) a corner sits exactly on the side faces at depth 0, so the "nearest face"
+  was a graze that vetoed the real penetration, and when it did answer it sometimes pushed one car
+  *through* the other. Seven tests failed at once.
+- second attempt, support projection along the centre offset: exact depths, no wrong-direction
+  pushes — and identically **zero torque**, because the normal runs along the line joining the
+  centres, so any contact point derived from it is collinear with the impulse.
+- final: centre-offset normal for the separation, off-centre distance for the spin. Documented in the
+  file, with tests for the aligned case, the mirrored case and the mass case.
+
+**Race session** (`game/src/game/race.ts`). 3-2-1 lights, then laps, lap times, best lap, positions,
+gaps and a results table. The countdown holds **everyone** — the player's input is neutralised *and*
+the rivals are told to sit still, because a rival that creeps off during the countdown loses you the
+race before it starts. Lap timing stays in real time (not TIME CUT-scaled) so a lap is a lap whether
+or not you burned the ability.
+
+**Minimap** (`game/src/ui/minimap.ts`) with the aspect ratio preserved and world −z up, so the map
+orientation matches what the chase camera shows. Rivals a lap down draw hollow — the point of a
+minimap is not navigation, it is knowing who is where.
+
+Two bugs found on the way that had nothing to do with the features:
+- **`id="hud-lap"` was used twice** (a container and the `<b>` inside it), so `getElementById` returned
+  the container and `lapEl.textContent = …` deleted the whole lap block every frame, including the
+  spans updated right after it. There is now a test that fails on *any* duplicate id in the HUD, and I
+  confirmed it fails by introducing one.
+- **The grid started behind the line**, so every rival crossed it about a second after the lights and
+  was credited a full lap out of nothing. The field now starts ahead of you and you chase.

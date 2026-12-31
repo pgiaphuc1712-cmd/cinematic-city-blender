@@ -27,7 +27,10 @@ import { createWeatherFx, createNeonLightPool, type NeonAnchor } from './render/
 import { createHud } from './ui/hud.ts';
 import { createDiag } from './ui/diag.ts';
 import { createCarAudio } from './game/audio.ts';
-import { createRivalAI, gapMetres, positionOf, rivalRoster, standings } from './game/rivals.ts';
+import { createRivalAI, rivalRoster } from './game/rivals.ts';
+import { addEntry, createRace, results } from './game/race.ts';
+import { bodyOf, resolveField, writeBack } from './game/contacts.ts';
+import { createMinimap } from './ui/minimap.ts';
 import { idleInput } from './core/types.ts';
 import './style.css';
 
@@ -99,7 +102,10 @@ async function boot() {
   );
   const field = profiles.map((profile, i) => {
     const rs = CARS[profile.carId];
-    const slotIdx = (gridFrom - (i + 1) * 10 + nPts) % nPts;
+    // Slots run FORWARD from the line, so the player starts last and overtakes. Placing them the
+    // other way (behind the line, which is what a real grid looks like) makes the first crossing
+    // happen about a second after the lights and banks a full lap out of nothing.
+    const slotIdx = (gridFrom + (i + 1) * 10) % nPts;
     const slot = track.pts[slotIdx];
     const off = (i % 2 === 0 ? 1 : -1) * track.width * 0.22;
     const sim = new Vehicle(rs);
@@ -120,8 +126,31 @@ async function boot() {
       .catch(() => { /* the proxy stays */ });
   }
   let playerIdx = gridFrom;
-  let playerLap = 0;
-  let playerT = gridFrom / (nPts - 1);
+  const bodies: ReturnType<typeof bodyOf>[] = [];
+
+  // ── the session ─────────────────────────────────────────────────────────────────────
+  // Laps and timing live in `race`, not scattered through the frame loop: one place decides who
+  // crossed the line, and both the HUD and the results screen read the same answer.
+  const totalLaps = Math.max(1, Number(params.get('laps') ?? 3));
+  const race = createRace({ laps: totalLaps });
+  addEntry(race, 'player', spec.name);
+  for (const r of field) addEntry(race, r.profile.id, r.profile.name);
+
+  // The countdown starts as the boot overlay fades, and any key or click will also arm it — a
+  // player who loads the page and reads the HUD for ten seconds should not miss the start.
+  let raceStarted = false;
+  const startRace = () => { if (!raceStarted) { raceStarted = true; race.start(); } };
+  setTimeout(startRace, 900);
+  window.addEventListener('pointerdown', startRace);
+  window.addEventListener('keydown', startRace);
+
+  // Grid slots are needed again by R, so remember them instead of recomputing.
+  const gridOf = new Map<string, { x: number; z: number; yaw: number; y: number }>();
+
+  // ── minimap ─────────────────────────────────────────────────────────────────────────
+  const minimap = createMinimap(190);
+  minimap.setTrack(track.pts);
+  document.body.appendChild(minimap.canvas);
   const city = buildCity({ clearance: surface.clearance, radius: 1750, cell: 78 });
   const cityView = buildCityView(city, scene);
   scene.add(buildTerrainMesh((x, z) => Math.max(0, surface.distRoad(x, z))));
@@ -153,6 +182,7 @@ async function boot() {
   const startYaw = Math.atan2(p0.dirX, p0.dirZ);
   const sim = new Vehicle(spec);
   sim.reset(p0.x, p0.z, startYaw, p0.y + spec.gearing.wheelRadiusM + 0.2);
+  gridOf.set('player', { x: p0.x, z: p0.z, yaw: startYaw, y: p0.y + spec.gearing.wheelRadiusM + 0.2 });
 
   const camera = renderer.camera;
   const sprayAnchor = new Vector3();
@@ -220,22 +250,29 @@ async function boot() {
     app.fps.acc += dt; app.fps.n++;
     if (app.fps.acc > 0.5) { app.fps.v = app.fps.n / app.fps.acc; app.fps.acc = 0; app.fps.n = 0; }
 
-    const rows = [
-      { id: 'player', name: spec.name, lap: playerLap, t: playerIdx / (nPts - 1) },
-      ...field.map((r) => ({ id: r.profile.id, name: r.profile.name, lap: r.lap, t: r.t })),
-    ];
-    const ordered = standings(rows);
+    const me = race.entries.find((e) => e.id === 'player')!;
 
     const edges = input.pollEdges();
     if (edges.has('camera')) camRig.cycle();
     if (edges.has('restart')) {
-      sim.reset(p0.x, p0.z, startYaw, p0.y + spec.gearing.wheelRadiusM + 0.2);
+      // Everything goes back: the player, the field, the timing and the lights. A restart that left
+      // the clock running would make the next lap time a lie.
+      for (const [id, g] of gridOf) {
+        const target = id === 'player' ? sim : field.find((r) => r.profile.id === id)?.sim;
+        target?.reset(g.x, g.z, g.yaw, g.y);
+      }
+      for (const r of field) { r.idx = 0; r.t = 0; }
+      playerIdx = gridFrom;
       lapStart = 0; prevT = 0;
+      race.restart();
     }
     if (edges.has('pause')) app.paused = !app.paused;
     if (devEdge) { devOn = !devOn; hud.setDev(devOn); }
 
-    const inp = app.paused ? idleInput() : input.read();
+    let inp = app.paused ? idleInput() : input.read();
+    // The lights hold EVERYONE. A rival that crept away during the countdown would be unbeatable
+    // rather than unfair-looking, and the player getting a jump is the same bug in reverse.
+    if (race.locked) inp = { ...inp, throttle: 0, brake: 0, handbrake: 1, steer: 0 };
 
     // ── fixed-step physics, decoupled from the render rate ──────────────────────────
     app.clock.acc += dt;
@@ -245,6 +282,7 @@ async function boot() {
     let shiftDir: 0 | 1 | -1 = 0;
     const maxSteps = 12;                     // never let a stall cascade into a spiral
     const s0 = sim.s;
+    let contact = 0;
     while (app.clock.acc >= FIXED_DT && steps < maxSteps) {
       sim.step(inp, FIXED_DT, {
         ground: worldGround,
@@ -256,15 +294,27 @@ async function boot() {
       // and the camera ease out while the player's own car keeps answering at full rate.
       const wdt = FIXED_DT * (1 - 0.72 * s0.timeCut);
       for (const r of field) {
-        r.sim.step(r.ai.step(r.sim.s, wdt), wdt, {
+        r.sim.step(race.locked
+          ? { throttle: 0, brake: 0, steer: 0, handbrake: 1, boost: false, timeCut: false }
+          : r.ai.step(r.sim.s, wdt), wdt, {
           ground: worldGround, walls: worldWalls,
           wetness: WEATHER[app.weather].wetness, wind: WEATHER[app.weather].wind,
         });
         r.idx = followIndex(track, r.idx, r.sim.s.x, r.sim.s.z);
-        const rt = r.idx / (nPts - 1);
-        if (r.t > 0.85 && rt < 0.15) r.lap++;
-        else if (r.t < 0.15 && rt > 0.85) r.lap--;
-        r.t = rt;
+        r.t = r.idx / (nPts - 1);
+      }
+
+      // ── car-to-car contact ────────────────────────────────────────────────────────
+      // This is the one point in the frame where every hull position is current: the rivals were
+      // just stepped and the player was stepped above. Doing it inside `sim` instead would have
+      // meant putting the whole field into SimContext for one collision test.
+      if (!race.locked) {
+        bodies.length = 0;
+        bodies.push(bodyOf(sim.s, spec));
+        for (const r of field) bodies.push(bodyOf(r.sim.s, r.spec));
+        if (resolveField(bodies) > 1.5) contact = 1;
+        writeBack(bodies[0], sim.s);
+        for (let i = 0; i < field.length; i++) writeBack(bodies[i + 1], field[i].sim.s);
       }
 
       const ev = sim.events;
@@ -298,12 +348,10 @@ async function boot() {
     // Monotonic index rather than progress(): the nearest-point search can report the OTHER arm
     // of a circuit that doubles back, which would fire a false lap.
     playerIdx = followIndex(track, playerIdx, s.x, s.z);
-    {
-      const pt = playerIdx / (nPts - 1);
-      if (playerT > 0.85 && pt < 0.15) playerLap++;
-      else if (playerT < 0.15 && pt > 0.85) playerLap--;
-      playerT = pt;
-    }
+    race.step(Math.min(dt, 0.1), [
+      { id: 'player', t: playerIdx / (nPts - 1) },
+      ...field.map((r) => ({ id: r.profile.id, t: r.t })),
+    ]);
     const prog = track.progress(s.x, s.z);
     if (prog.t < prevT - 0.7) {
       const lap = now / 1000 - lapStart;
@@ -313,6 +361,14 @@ async function boot() {
     prevT = prog.t;
 
     // ── visuals ─────────────────────────────────────────────────────────────────────
+    minimap.draw([
+      { x: s.x, z: s.z, yaw: s.yaw, me: true },
+      ...field.map((r) => ({
+        x: r.sim.s.x, z: r.sim.s.z, yaw: r.sim.s.yaw,
+        lapped: me.lap - (race.entries.find((e) => e.id === r.profile.id)?.lap ?? 0) > 0,
+      })),
+    ]);
+
     car.update(s, dt);
     camRig.update(camera, s, dt, { timeCut: s.timeCut, speedMax: spec.proto!.vmax * 1.13 });
     followShadow(rig, s);
@@ -379,10 +435,13 @@ async function boot() {
         kmh: s.kmh, rpm: s.rpm, redline: spec.power.rpmRedline, gear: s.gear,
         nitrous: s.nitrous, timeCut: s.timeCut, timeCutCharge: s.timeCutCharge,
         drift: s.drift, slip: Math.abs(s.slipR), offTrack: prog.dist > track.width / 2 + 2.6,
-        lap: bestLap, lapProgress: prog.t, fps: app.fps.v,
+        lap: me.best ?? 0, lapProgress: prog.t, fps: app.fps.v,
         camera: camRig.view, car: spec.name, weather: app.weather,
-        position: positionOf(rows, 'player'),
-        gapTo: gapMetres(ordered[0], rows.find((w) => w.id === 'player')!, track.length),
+        position: { p: race.positionOf('player'), n: race.entries.length },
+        gapTo: race.gapTo('player', track.length),
+        lapNumber: Math.min(race.laps, me.lap + 1), totalLaps, lapTime: me.lapTime,
+        lights: race.lights, phase: race.phase, contact: contact > 0,
+        results: race.phase === 'finished' ? results(race, track.length) : null,
         pad: input.padConnected, padName: input.padName, backend: renderer.stats().backend,
         tris: renderer.stats().tris, calls: renderer.stats().calls, drawn,
       });

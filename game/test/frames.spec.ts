@@ -125,3 +125,78 @@ describe('chase camera sits behind the car', () => {
     expect(toCam.dot(fwd)).toBeLessThan(-1);     // strictly behind
   });
 });
+
+/**
+ * Wiring guards. These read the shipped source rather than the runtime, because the failure they
+ * protect against is "a call silently stopped happening", which no headless GPU test would catch.
+ */
+describe('race wiring in main.ts', () => {
+  const src = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
+
+  it('the lights hold the player AND the field', () => {
+    // locking only the player would be worse than not locking at all: the rivals would take a free
+    // lap while the countdown runs, and the race would be decided before it started.
+    expect(src).toMatch(/if \(race\.locked\) inp = \{ \.\.\.inp, throttle: 0/);
+    expect(src).toMatch(/r\.sim\.step\(race\.locked/);
+  });
+
+  it('car contact is written back into the states it came from', () => {
+    // resolveField mutates copies unless writeBack runs; copies mean cars pass through each other
+    // while every number in the solver is perfectly correct.
+    expect(src).toMatch(/resolveField\(bodies\)/);
+    expect(src).toMatch(/writeBack\(bodies\[0\], sim\.s\)/);
+    expect(src).toMatch(/writeBack\(bodies\[i \+ 1\], field\[i\]\.sim\.s\)/);
+  });
+
+  it('laps are counted by the race object, not by ad-hoc comparisons', () => {
+    expect(src).toMatch(/race\.step\(/);
+    // the old hand-rolled wrap test must be gone: it existed twice (player + field) and disagreed
+    // with the race object about what a lap was.
+    expect(src).not.toMatch(/if \(r\.t > 0\.85 && rt < 0\.15\) r\.lap\+\+/);
+  });
+
+  it('restart returns the whole field and the clock, not just the player', () => {
+    const block = src.slice(src.indexOf("edges.has('restart')"), src.indexOf("edges.has('pause')"));
+    expect(block).toMatch(/for \(const \[id, g\] of gridOf\)/);
+    expect(block).toMatch(/race\.restart\(\)/);
+    expect(block).toMatch(/playerIdx = gridFrom/);
+  });
+
+  it('the minimap is mounted and redrawn every frame', () => {
+    expect(src).toMatch(/minimap\.setTrack\(track\.pts\)/);
+    expect(src).toMatch(/document\.body\.appendChild\(minimap\.canvas\)/);
+    expect(src).toMatch(/minimap\.draw\(\[/);
+  });
+
+  it('nobody spawns behind the start line', () => {
+    // a grid behind the line crosses it about a second after the lights and banks a fake lap
+    expect(src).toMatch(/const slotIdx = \(gridFrom \+ \(i \+ 1\) \* 10\)/);
+  });
+});
+
+describe('hud.ts markup', () => {
+  const hud = readFileSync(new URL('../src/ui/hud.ts', import.meta.url), 'utf8');
+
+  it('has no duplicate element ids', () => {
+    // `hud-lap` was used for both a container and a <b>, so getElementById returned the container and
+    // `lapEl.textContent = …` deleted the lap block — including the elements updated right after it.
+    // Both ways the HUD assigns an id must be scanned: inline `id="…"` in a template AND the
+    // `el('hud-lap', …)` helper, which sets d.id from its first argument. Scanning only the literal
+    // attributes would miss a collision between a helper id and an inline one — which is exactly how
+    // this bug happened in the first place.
+    const ids = [
+      ...[...hud.matchAll(/\bid="([a-z0-9-]+)"/gi)].map((m) => m[1]),
+      ...[...hud.matchAll(/\bel\(\s*'([a-z0-9-]+)'/g)].map((m) => m[1]),
+      ...[...hud.matchAll(/\.id\s*=\s*'([a-z0-9-]+)'/g)].map((m) => m[1]),
+    ];
+    const dupes = ids.filter((v, i) => ids.indexOf(v) !== i);
+    expect([...new Set(dupes)]).toEqual([]);
+    expect(ids.length).toBeGreaterThan(20);
+  });
+
+  it('the race fields it renders actually exist in the markup', () => {
+    for (const id of ['hud-lapno', 'hud-cur', 'hud-pos', 'hud-gap', 'hud-lap', 'hud-prog']) {
+      expect(hud, id).toContain(`id="${id}"`);
+    }
+  });
+});
