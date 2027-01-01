@@ -140,7 +140,7 @@ export function buildCityView(
   }
   const candidates = lotRuns.filter(Boolean).map((run) => {
     const p = b[run!.anchor];
-    return { bi: run!.anchor, kind: p.kind ?? 'slab', hx: p.hx, hz: p.hz, h: run!.maxH };
+    return { bi: run!.anchor, kind: p.kind ?? 'slab', hx: p.hx, hz: p.hz, h: run!.maxH, asset: p.asset };
   });
   const placements: RealModelPlacement[] = models
     ? selectRealModels(candidates, models.assets, { seed: city.seed ?? 0, share: opts.share })
@@ -311,7 +311,7 @@ export function buildCityView(
 
   const shellBase = new Float32Array(b.length * 16);
   const bandBase = new Float32Array(bands.length * 16);
-  const anchors: NeonAnchor[] = [];
+  const anchorByLot = new Map<number, NeonAnchor>();
   const visible = new Uint8Array(b.length);
 
   for (let i = 0; i < b.length; i++) {
@@ -332,8 +332,12 @@ export function buildCityView(
     _o.updateMatrix();
     _o.matrix.toArray(bandBase, j * 16);
     // Only the top band seeds a pooled light: every lit floor would put thousands of anchors in the
-    // nearest-sign search and pull the street pools onto windows instead of signage.
-    if (entry.crown) anchors.push({ x: p.x, z: p.z, r: p.r, g: p.g, b: p.b });
+    // nearest-sign search and pull the street pools onto windows instead of signage. And only ONE band per
+    // LOT — a block with three setback tiers is one building standing on one intersection, and stacking a
+    // light per tier tripled its glow on the pavement. The tallest tier wins because it is the one the
+    // street actually sees. Tiers of a big parcel sit metres apart in plan, so matching them by position
+    // (which is what this used to rely on) only works while blocks are small.
+    if (entry.crown) anchorByLot.set(p.lot ?? -1 - entry.bi, { x: p.x, z: p.z, r: p.r, g: p.g, b: p.b });
   });
 
   const tankBase = new Float32Array(Math.max(1, tanks.length) * 16);
@@ -460,7 +464,7 @@ export function buildCityView(
 
   return {
     group,
-    anchors,
+    anchors: [...anchorByLot.values()],
     cull,
     get lastRadius() { return radius; },
     get realCount() { return tiers.reduce((n, tier) => n + tier.body.count, 0); },

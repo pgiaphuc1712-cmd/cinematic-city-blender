@@ -20,6 +20,12 @@ export interface RealModelCandidate {
   hx: number;
   hz: number;
   h: number;
+  /**
+   * The asset this building is known to be, from the authored district map. When it is set the fit gates are
+   * skipped: the parcel was measured from the same building the GLB came out of, so the only question left
+   * is how much stretch the two sources disagree by.
+   */
+  asset?: string;
 }
 
 /** One exported asset, reduced to what placement needs (see `render/cityModels.ts`). */
@@ -63,6 +69,15 @@ export const PLAN_SCALE_MAX = 1.35;
  */
 export const HEIGHT_RATIO_MIN = 0.6;
 export const HEIGHT_RATIO_MAX = 1.9;
+/**
+ * Bounds for a building the map names explicitly. Wider than the probabilistic ones on purpose: this asset
+ * is not being substituted for a similar building, it IS the building, so a fit of 0.5..2.2 is a discrepancy
+ * between two sources to reconcile rather than a wrong choice to reject. OURS.
+ */
+export const AUTHORED_PLAN_MIN = 0.5;
+export const AUTHORED_PLAN_MAX = 2.2;
+export const AUTHORED_HEIGHT_MIN = 0.5;
+export const AUTHORED_HEIGHT_MAX = 2.2;
 /** How many eligible buildings actually get real geometry; the rest stay procedural boxes. OURS. */
 export const REAL_MODEL_SHARE = 0.55;
 /** Instances per asset: the near-LOD budget, not a total. OURS. */
@@ -80,6 +95,7 @@ function hash01i(n: number): number {
 /** Uniform plan scale that keeps the asset inside the lot, or null when even the minimum does not fit. */
 export function planScaleFor(
   cand: { hx: number; hz: number }, asset: { width: number; depth: number },
+  min = PLAN_SCALE_MIN, max = PLAN_SCALE_MAX,
 ): number | null {
   const room = Math.max(1e-3, FOOTPRINT_SLACK);
   const sx = (cand.hx * 2 * room) / asset.width;
@@ -87,10 +103,12 @@ export function planScaleFor(
   const s = Math.min(sx, sz);
   // The asset shrinks to fit, never grows past the lot; `PLAN_SCALE_MAX` only stops a tiny asset being
   // blown up to fill a whole avenue frontage.
-  const clamped = Math.min(s, PLAN_SCALE_MAX);
-  if (clamped < PLAN_SCALE_MIN) return null;
+  const clamped = Math.min(s, max);
+  if (clamped < min) return null;
   return clamped;
 }
+
+const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
 /**
  * Assign real assets to buildings.
@@ -112,6 +130,22 @@ export function selectRealModels(
 
   for (let i = 0; i < buildings.length; i++) {
     const cand = buildings[i];
+    // Named by the map: place the asset it says, at whatever the two sources' disagreement works out to.
+    // These are few (a couple of dozen) and they are the buildings the shot is actually about, so they
+    // skip the roll and the per-asset cap.
+    if (cand.asset) {
+      const a = assets.findIndex((x) => x.name === cand.asset);
+      if (a >= 0) {
+        const asset = assets[a];
+        const plan = planScaleFor(cand, asset, AUTHORED_PLAN_MIN, AUTHORED_PLAN_MAX);
+        const sy = clamp(cand.h / asset.height, AUTHORED_HEIGHT_MIN, AUTHORED_HEIGHT_MAX);
+        if (plan !== null) {
+          used[a]++;
+          out.push({ bi: cand.bi, asset: a, sx: plan, sy, sz: plan, rot: false });
+          continue;
+        }
+      }
+    }
     // Roll first, then look: taking the roll after choosing would bias towards whichever asset the loop
     // reaches first, and that asset would end up dominating the skyline.
     if (hash01i(i * 2654435761 + seed) >= share) continue;

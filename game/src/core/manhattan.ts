@@ -190,6 +190,11 @@ export interface ManhattanLot {
   /** true when the lot faces an avenue rather than a cross street */
   frontage: boolean;
   blockId: string;
+  /**
+   * Set by the authored district map (`core/districtMap.ts`) when this lot is a building the film actually
+   * has and an exported GLB matches it. `selectRealModels` places that asset instead of rolling the dice.
+   */
+  asset?: string;
 }
 
 export interface ManhattanCityOptions {

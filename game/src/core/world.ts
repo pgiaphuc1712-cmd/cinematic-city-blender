@@ -14,6 +14,7 @@
 
 import type { GroundSample, SurfaceInfo, SurfaceKind } from './types.ts';
 import { manhattanLots, type ManhattanLot } from './manhattan.ts';
+import { authoredLots, inAuthored, inVoid } from './districtMap.ts';
 
 /** prototype `Xn` — the sector width in radians */
 export const SECTOR_RAD = Math.PI / 4;
@@ -372,11 +373,22 @@ export interface Building {
   /** archetype key from core/manhattan.ts, so the renderer can pick a facade per style */
   kind?: string;
   /**
+   * Which block of the city this box stands in. For the generator it is a grid cell (`m3_-1`); for the
+   * authored district it is `film:R1`, which is how a test or the minimap tells a hand-placed parcel from
+   * a procedurally generated one.
+   */
+  blockId?: string;
+  /**
    * Index of the lot this box came from, or undefined for the sprawl generator. Setback tiers of one
    * block share it, which is what lets a real exported asset replace a whole building rather than one
    * of its steps.
    */
   lot?: number;
+  /**
+   * The exported GLB this building IS, from the authored district map. Placement uses it as a fact instead
+   * of a probability. See `core/districtMap.ts`.
+   */
+  asset?: string;
   /** linear-ish neon tint for the facade band and the pooled light */
   r: number; g: number; b: number;
 }
@@ -456,8 +468,15 @@ export function buildCity(opts: {
   const colliders = new ColliderWorld();
 
   if ((opts.mode ?? 'manhattan') === 'manhattan') {
+    // The authored district goes in first. Everything inside its rectangle is the film's own layout, so the
+    // generator's lots there are thrown away: two buildings on one parcel is a Z-fight, and the procedural
+    // one always loses on height, so the skyline reads as the author's block with impostors glued to it.
+    const authored = authoredLots({ clearance: opts.clearance });
+    const grid = manhattanLots({ seed, radius, clearance: opts.clearance }).filter(
+      (l) => !inAuthored(l.x, l.z) && !inVoid(l.x, l.z),
+    );
     let lotIndex = 0;
-    for (const lot of manhattanLots({ seed, radius, clearance: opts.clearance })) {
+    for (const lot of [...authored, ...grid]) {
       const district = districtAt(lot.x, lot.z);
       const lotId = lotIndex++;
       const tint = PALETTE[district % PALETTE.length];
@@ -466,7 +485,7 @@ export function buildCity(opts: {
       for (const tier of tiers) {
         buildings.push({
           x: lot.x, z: tier.z, hx: tier.hx, hz: tier.hz, h: tier.h, yaw: 0, district,
-          kind: lot.kind, lot: lotId,
+          kind: lot.kind, lot: lotId, asset: lot.asset, blockId: lot.blockId,
           r: tint[0] * jitter, g: tint[1] * jitter, b: tint[2] * jitter,
         });
         // One collider per tier, each with the top of the box it draws. Colliding a stepped block as

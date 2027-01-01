@@ -789,3 +789,63 @@ materials against its own `> 20` floor, so the tool now merges into an existing 
 is authoritative. It also cost me the tracked/untracked mistake: the scripts first landed in `tools/`, which
 this repository gitignores, and `git add -A` silently kept the bridge out of the commit. `git status` after
 staging is not optional.
+
+---
+
+## 2027-01-01 · The user's map is in the game
+
+**"pls use my map. i uploaded in my drive. cinematic city visual"** — the Drive file
+`enhance-cinematic-city-visuals.zip` (242 KB) is not a drawing. It is a **complete second reconstruction of
+the same shot**, a React/three app called *Midtown*, whose own footer credits *"Cinematic City" by Abrar
+Ahmed* and names this repository as the layout source. Every building is placed by hand, in metres, Z-up.
+Copied verbatim to `source/reference/midtown/` (tracked; the download folder `/google_drive/` is gitignored)
+and transcribed into **`game/src/core/districtMap.ts`**.
+
+### What the map changed
+
+- **21 authored parcels** now stand inside `AUTHORED_RECT` and the generator stands down there
+  (`inAuthored` / `inVoid`). The hero slab, R1, R2, the theatre podium, BB1/BB2, TRIPLE, three curtain
+  towers, the plaza (kept empty — the generator happily fills it).
+- **Assets are placed by name, not probability.** A `Building` carries `asset`, `selectRealModels` honours it
+  before the roll, and the fit gates widen to `AUTHORED_*` because the two sources only need reconciling,
+  not adjudicating. Verified end to end: `tower@HERO` at −74.8,−75.9, `r1@R1` at 47.7,−136.0,
+  `brickblock@R2` at 38.4,−69.5 — the map's own parcel centres.
+- **`r1` is no longer skipped.** `SKIP_ASSETS` existed because 2 of 1,814 generated lots could host a
+  56 × 87 m block. The map says the film's R1 parcel *is* 48.6 × 78 m at 95.5 m, so 4.7 MB now earns its
+  place. The set is empty again; it stays as the escape hatch.
+- Recorded but not yet wired: the three graded looks (`FILM_LOOKS` — sun direction, fog, exposure, bloom,
+  saturation, all nine numbers), the camera **solved from the footage** (`FILM_CAMERA`, three keyframes,
+  lens tan 18/31.881), nine steam sources (`FILM_STEAM` — the game still has no steam), and the two
+  keep-open rules (`contextHeightCap`), which are the only reason the reference's skyline reads as a shot
+  instead of a field of boxes: *"keep the camera side and the sun side open so the shot keeps its light"*.
+
+### Two things the map proved about our own assets
+
+1. **They agree.** The map's hero parcel is 50.5 × 112.1 m at 126.3 m; `tower.glb` reports 51.41 × 112.14 m
+   at 127.9 m. Two reconstructions, different people, same footage, under 2 % apart. `test/districtMap.spec.ts`
+   pins that, so a future re-export that drifts from the set fails a test instead of quietly looking wrong.
+2. **They do not always agree.** The map's TRIPLE is 32 × 20 m; our `brickblock` (the Blender collection
+   named "triple") is 37.5 × 55 m. The map's theatre podium is 8.4 m; our `shopfront` is 15.3 m. Same names,
+   different buildings. Both hints were removed rather than forced — a 0.36 plan squash or a 0.55 height
+   squash is worse than a procedural box.
+
+### Bugs the map earned
+
+- **A stepped block lit the street once per tier.** `cityView` pushed a `NeonAnchor` per crown band, and the
+  old test only caught it because small procedural blocks have setback tiers that round to the same metre.
+  The map's 112 m hero parcel puts its tiers metres apart and the count went to 500 anchors for 497
+  positions. Anchors are now keyed by lot, tallest tier wins. Real: a three-tier block was glowing three
+  times as hard on the pavement as a flat-roofed one.
+- **The test premise, not just the numbers.** `windows.spec.ts` compared anchors against distinct *positions*
+  and `world.spec.ts` asserted every block fits in a 90 m cell. Both were proxies for "the generator's
+  blocks are small", and both became false the moment a real parcel arrived. They now assert lots, and the
+  cell rule is scoped to generated blocks with a separate one for the authored set.
+
+### Also learned the hard way
+
+Node is not a browser: `GLTFLoader` needs `ProgressEvent`, `self`, `Image` and a blob `URL` to get through a
+GLB with embedded JPEGs, so a `vite-node` probe silently loads **tower and r1 only** (no textures baked) and
+skips `shopfront`/`brickblock` — which reads exactly like a renderer regression. The probe carried the
+shims; the probe is deleted, so it is written down here.
+
+Suite: **404 across 25 files** (was 392/24), `tsc` clean, `vite build` 6.0 s.

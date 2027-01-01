@@ -269,11 +269,17 @@ describe('the city', () => {
     }
   });
 
-  it('leaves streets: blocks stay inside their cell so the gaps are drivable', () => {
+  it('leaves streets: generated blocks stay inside their cell so the gaps are drivable', () => {
     const city = buildCity({ clearance: () => 0, radius: 800, cell: 90 });
+    const authored = city.buildings.filter((b) => (b.blockId ?? '').startsWith('film:'));
+    expect(authored.length).toBeGreaterThan(0);
     for (const bld of city.buildings) {
-      expect(bld.hx).toBeLessThan(90 * 0.5);
-      expect(bld.hz).toBeLessThan(90 * 0.5);
+      // The authored district is laid out by parcel, not by cell, so the hero slab is legitimately 112 m
+      // deep. Its own spec checks that it leaves the roads open; this one is about the generator.
+      if (!(bld.blockId ?? '').startsWith('film:')) {
+        expect(bld.hx).toBeLessThan(90 * 0.5);
+        expect(bld.hz).toBeLessThan(90 * 0.5);
+      }
       expect(bld.h).toBeGreaterThan(5);
       expect(bld.h).toBeLessThanOrEqual(240);
     }

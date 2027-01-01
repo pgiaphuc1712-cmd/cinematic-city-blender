@@ -135,17 +135,19 @@ describe('the renderer draws it', () => {
   });
 
   it('lights the street from crowns only, one pooled light per banded building', () => {
-    const { view: drawn } = draw();
+    const { view: drawn, city } = draw();
     const neon = mesh(drawn, 'city.neon');
     const arr = neon.instanceMatrix.array as Float32Array;
     const buildings = new Set<string>();
     for (let j = 0; j < neon.count; j++) {
       buildings.add(`${Math.round(arr[j * 16 + 12])}:${Math.round(arr[j * 16 + 14])}`);
     }
-    // Five lit storeys on a block must not become five street lights; and no block may be counted twice
-    // for its setback tier, because the tier shares the plan position.
+    // Five lit storeys on a block must not become five street lights, and a block with three setback tiers
+    // is ONE building on ONE intersection: the count that matters is lots, not band instances. Tiers of a
+    // big parcel sit metres apart in plan, so positions alone over-count buildings by the tier count.
     expect(buildings.size).toBeGreaterThan(1);
-    expect(drawn.anchors.length).toBeLessThanOrEqual(buildings.size);
-    expect(drawn.anchors.length).toBeGreaterThan(buildings.size * 0.5);
+    const lots = new Set(city.buildings.map((b) => b.lot ?? -1));
+    expect(drawn.anchors.length).toBeLessThanOrEqual(Math.min(lots.size, buildings.size));
+    expect(drawn.anchors.length).toBeGreaterThan(lots.size * 0.5);
   });
 });

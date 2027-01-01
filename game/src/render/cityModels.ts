@@ -167,13 +167,15 @@ export const ROLES_BY_ASSET: Record<string, readonly string[]> = {
 };
 
 /**
- * Exported but deliberately not downloaded. `r1` is the film's hero foreground block and it is beautiful,
- * but its footprint is 56 x 87 m: measured against the generated grid, 2 of 1,814 lots can host it without
- * squashing a facade past the plan limit. 4.7 MB for two buildings is not a trade worth making on a
- * boot-time load, so it stays in the export (the grid may grow, and `source/tools/README-blender.md` says how to
- * bake it) and out of the manifest the browser reads.
+ * Exported but deliberately not downloaded.
+ *
+ * `r1` used to live here. Its footprint is 56 x 87 m and measured against the generated grid only 2 of 1,814
+ * lots could host it without squashing a facade past the plan limit — 4.7 MB on a boot-time load for two
+ * buildings. The authored district map (`core/districtMap.ts`) changed that verdict: the film's own R1 parcel
+ * is 48.6 x 78 m at 95.5 m, which the asset matches to within the export margin, so it is placed by name and
+ * the download is worth it. This set is now the escape hatch for a future asset that no parcel asks for.
  */
-export const SKIP_ASSETS = new Set(['r1']);
+export const SKIP_ASSETS = new Set<string>();
 
 async function loadGlb(loader: GLTFLoader, url: string): Promise<Object3D | null> {
   try {
