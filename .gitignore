@@ -14,3 +14,7 @@ source/refs/
 !source/pipeline/cams.npz
 
 .venv/
+
+# downloaded car archives + extracted sources (game-ready GLBs live in game/cars/)
+google_drive/
+cars_src/

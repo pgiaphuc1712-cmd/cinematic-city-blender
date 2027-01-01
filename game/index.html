@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Cinematic City — Car Design Studio</title>
+<style>
+  :root{ --accent:#e8b64c; --panel:rgba(12,14,18,.82); --line:rgba(255,255,255,.14); --txt:#e9eae6; --dim:#9aa0a3; }
+  *{ box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body{ margin:0; height:100%; overflow:hidden; background:#0b0d10; font-family:"Segoe UI",system-ui,-apple-system,Helvetica,Arial,sans-serif; color:var(--txt); }
+  #app{ position:fixed; inset:0; }
+  canvas.webgl{ display:block; width:100%; height:100%; }
+  /* ---------- garage / menu ---------- */
+  #menu{ position:absolute; inset:0; display:flex; pointer-events:none; }
+  #panel{ pointer-events:auto; width:min(380px,92vw); margin:18px; background:var(--panel); border:1px solid var(--line); border-radius:16px; backdrop-filter:blur(14px); padding:20px 20px 14px; overflow-y:auto; max-height:calc(100vh - 36px); box-shadow:0 18px 60px rgba(0,0,0,.5); }
+  #panel h1{ margin:0; font-size:21px; letter-spacing:.22em; font-weight:800; }
+  #panel h1 span{ color:var(--accent); }
+  #panel .sub{ color:var(--dim); font-size:11px; letter-spacing:.18em; margin:4px 0 14px; text-transform:uppercase; }
+  .carbtn{ display:block; width:100%; text-align:left; background:rgba(255,255,255,.04); border:1px solid var(--line); border-radius:10px; color:var(--txt); padding:9px 12px; margin:0 0 7px; cursor:pointer; font:inherit; }
+  .carbtn:hover{ background:rgba(255,255,255,.09); }
+  .carbtn.sel{ border-color:var(--accent); background:rgba(232,182,76,.12); }
+  .carbtn .nm{ font-weight:700; font-size:14px; letter-spacing:.04em; }
+  .carbtn .cl{ float:right; color:var(--accent); font-size:10px; letter-spacing:.12em; text-transform:uppercase; padding-top:3px; }
+  .carbtn .sb{ color:var(--dim); font-size:11px; margin-top:2px; }
+  .specbars{ margin-top:5px; display:grid; grid-template-columns:52px 1fr 28px; gap:2px 8px; font-size:9px; color:var(--dim); letter-spacing:.08em; align-items:center; }
+  .bar{ height:4px; background:rgba(255,255,255,.12); border-radius:2px; overflow:hidden; }
+  .bar i{ display:block; height:100%; background:var(--accent); }
+  #driveBtn{ width:100%; margin-top:12px; background:var(--accent); color:#191204; border:0; border-radius:12px; padding:14px; font-size:16px; font-weight:800; letter-spacing:.2em; cursor:pointer; }
+  #driveBtn:hover{ filter:brightness(1.1); }
+  #driveBtn:disabled{ opacity:.45; cursor:wait; }
+  .help{ margin-top:14px; font-size:11.5px; line-height:1.75; color:var(--dim); }
+  .help b{ color:var(--txt); background:rgba(255,255,255,.09); border:1px solid var(--line); border-bottom-width:2px; border-radius:5px; padding:0 6px; font-weight:600; }
+  #loadmsg{ color:var(--accent); font-size:12px; min-height:16px; margin-top:8px; letter-spacing:.06em; }
+  /* ---------- HUD ---------- */
+  #hud{ position:absolute; inset:0; pointer-events:none; display:none; }
+  #speedo{ position:absolute; right:22px; bottom:20px; text-align:right; text-shadow:0 2px 10px rgba(0,0,0,.65); }
+  #speedo .n{ font-size:56px; font-weight:800; line-height:1; font-variant-numeric:tabular-nums; }
+  #speedo .u{ font-size:12px; letter-spacing:.3em; color:var(--accent); }
+  #hudcar{ position:absolute; left:20px; top:16px; text-shadow:0 2px 10px rgba(0,0,0,.65); }
+  #hudcar .t{ font-size:15px; font-weight:800; letter-spacing:.16em; }
+  #hudcar .s{ font-size:11px; color:var(--dim); letter-spacing:.1em; }
+  #gear{ display:inline-block; margin-top:4px; border:1px solid rgba(255,255,255,.35); border-radius:6px; padding:1px 8px; font-weight:800; background:rgba(0,0,0,.35); }
+  #minimap{ position:absolute; left:20px; bottom:20px; border-radius:12px; border:1px solid var(--line); background:rgba(10,12,15,.72); box-shadow:0 10px 30px rgba(0,0,0,.45); }
+  #hint{ position:absolute; top:14px; right:18px; font-size:11px; color:#cfd3d1; text-align:right; text-shadow:0 1px 6px rgba(0,0,0,.8); line-height:1.7; }
+  #hint b{ color:#fff; }
+  .hbtn{ pointer-events:auto; background:rgba(10,12,15,.6); color:var(--txt); border:1px solid var(--line); border-radius:9px; padding:7px 12px; font-size:12px; cursor:pointer; backdrop-filter:blur(8px); }
+  .hbtn:hover{ border-color:var(--accent); }
+  #topbtns{ position:absolute; top:14px; right:18px; display:flex; gap:8px; }
+  #hint{ top:52px; }
+  /* ---------- touch controls ---------- */
+  #touch{ position:absolute; inset:auto 0 0 0; display:none; justify-content:space-between; padding:0 14px calc(18px + env(safe-area-inset-bottom)); pointer-events:none; }
+  .tgroup{ display:flex; gap:12px; pointer-events:none; }
+  .tbtn{ pointer-events:auto; width:68px; height:68px; border-radius:50%; border:1px solid rgba(255,255,255,.35); background:rgba(10,12,15,.45); color:#fff; font-size:22px; backdrop-filter:blur(6px); user-select:none; touch-action:none; }
+  .tbtn.on{ background:rgba(232,182,76,.55); }
+  @media (pointer:coarse){ #touch.on{ display:flex; } #minimap{ width:118px; height:118px; bottom:auto; top:64px; } #speedo .n{ font-size:40px; } }
+</style>
+</head>
+<body>
+<div id="app"></div>
+
+<div id="menu">
+  <div id="panel">
+    <h1>CINEMATIC <span>CITY</span></h1>
+    <div class="sub">Car Design Studio · Collection 01 · Drive the Manhattan set</div>
+    <div id="carlist"></div>
+    <button id="driveBtn">LOADING…</button>
+    <div id="loadmsg"></div>
+    <div class="help">
+      <b>W A S D</b> / arrows — drive &nbsp; <b>Space</b> — handbrake<br>
+      <b>C</b> — camera (chase · hood · orbit · heli) &nbsp; <b>R</b> — reset car<br>
+      <b>M</b> — engine sound &nbsp; <b>Esc</b> — garage &nbsp; drag — orbit in garage<br><br>
+      The map is the procedural Blender city from this repo — same avenue,
+      cross streets, tower and billboards as the rendered film frames.
+      Cars: the eleven Car Design Studio models, decimated for the web.
+    </div>
+  </div>
+</div>
+
+<div id="hud">
+  <div id="hudcar"><div class="t" id="hudName">—</div><div class="s" id="hudClass">—</div><span id="gear">D</span></div>
+  <div id="topbtns">
+    <button class="hbtn" id="camBtn">C · Camera</button>
+    <button class="hbtn" id="sndBtn">♪ Sound</button>
+    <button class="hbtn" id="garBtn">Garage</button>
+  </div>
+  <div id="hint"><b>WASD</b> drive · <b>Space</b> handbrake · <b>R</b> reset<br><b>C</b> camera · <b>Esc</b> garage</div>
+  <canvas id="minimap" width="180" height="180"></canvas>
+  <div id="speedo"><span class="n" id="speedN">0</span> <span class="u">KM/H</span></div>
+</div>
+
+<div id="touch">
+  <div class="tgroup">
+    <button class="tbtn" id="tLeft">◀</button>
+    <button class="tbtn" id="tRight">▶</button>
+  </div>
+  <div class="tgroup">
+    <button class="tbtn" id="tBrake">▼</button>
+    <button class="tbtn" id="tGas">▲</button>
+  </div>
+</div>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+<script type="module" src="main.js"></script>
+</body>
+</html>
