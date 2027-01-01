@@ -18,3 +18,5 @@ source/refs/
 # downloaded car archives + extracted sources (game-ready GLBs live in game/cars/)
 google_drive/
 cars_src/
+
+city_new/
