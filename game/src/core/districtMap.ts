@@ -24,8 +24,23 @@
 
 import { ARCHETYPES, type ManhattanLot } from './manhattan.ts';
 
-/** Nudge the whole authored district onto our street centreline. Zero keeps the map's own coordinates. */
-export const MAP_OFFSET = { x: 0, z: 0 } as const;
+/**
+ * Where the map goes in our world.
+ *
+ * This is not cosmetic. The circuit in `core/track.ts` occupies x -217..229, z -235..240, and the film's
+ * block occupies x -104..120, z -180..302 — the same ground. Placed at the map's own coordinates, the
+ * track's keep-out deleted 19 of the 21 parcels, including the hero tower, because a building standing on
+ * the racing line is not a cinematic choice, it is an unpassable track.
+ *
+ * The offset was searched on a 25 m grid against the real clearance function: x 0, z -325 is one of the
+ * positions that keeps **all 21 parcels** while the avenue centreline sits 42 m from the nearest point of
+ * the circuit, 272 of the ~410 track points that pass the block run along one of its street axes (so the
+ * buildings flank the road like a street rather than facing it end-on), and the hero tower stands 166 m
+ * off the line — a landmark you drive toward for most of a sector.
+ *
+ * x is deliberately 0 so every easting in this file stays identical to the reference build.
+ */
+export const MAP_OFFSET = { x: 0, z: -325 } as const;
 
 /** The rectangle the map owns. The procedural generator stands down inside it. */
 export const AUTHORED_RECT = { x0: -104, x1: 120, z0: -180, z1: 302 } as const;
@@ -218,17 +233,36 @@ function touchesStreet(x0: number, x1: number, z0: number, z1: number): boolean 
   return FILM_STREETS.cross.some(([a, b]) => z0 < b + 6 && z1 > a - 6);
 }
 
+/**
+ * Map coordinates -> game coordinates. One function, because the suppression test in `world.ts` and the
+ * lot placement below MUST agree: they were separate expressions of the same shift, which meant a non-zero
+ * `MAP_OFFSET` moved the district but left its keep-out rectangle behind, and the generator then filled
+ * the old position with boxes while the film's buildings stood at the new one.
+ */
+export function mapToGame(x: number, z: number): [number, number] {
+  return [x + MAP_OFFSET.x, z + MAP_OFFSET.z];
+}
+
 /** True when a generated lot's centre falls inside a block the author already placed. */
 export function inAuthored(x: number, z: number): boolean {
   const r = AUTHORED_RECT;
-  if (x < r.x0 || x > r.x1 || z < r.z0 || z > r.z1) return false;
+  if (x < r.x0 + MAP_OFFSET.x || x > r.x1 + MAP_OFFSET.x) return false;
+  if (z < r.z0 + MAP_OFFSET.z || z > r.z1 + MAP_OFFSET.z) return false;
   return FILM_BLOCKS.some((bl) =>
-    x >= bl.x0 - 2 && x <= bl.x1 + 2 && z >= bl.z0 - 2 && z <= bl.z1 + 2);
+    x >= bl.x0 + MAP_OFFSET.x - 2 && x <= bl.x1 + MAP_OFFSET.x + 2 &&
+    z >= bl.z0 + MAP_OFFSET.z - 2 && z <= bl.z1 + MAP_OFFSET.z + 2);
 }
 
 /** True when a generated lot's centre is on open ground the map keeps empty (the plaza). */
 export function inVoid(x: number, z: number): boolean {
-  return FILM_VOIDS.some((v) => x >= v.x0 - 4 && x <= v.x1 + 4 && z >= v.z0 - 4 && z <= v.z1 + 4);
+  return FILM_VOIDS.some((v) =>
+    x >= v.x0 + MAP_OFFSET.x - 4 && x <= v.x1 + MAP_OFFSET.x + 4 &&
+    z >= v.z0 + MAP_OFFSET.z - 4 && z <= v.z1 + MAP_OFFSET.z + 4);
+}
+
+/** Shortest distance from the district's avenue centreline to a point, in map->game space. */
+export function avenueCentre(): [number, number] {
+  return mapToGame(FILM_STREETS.avenue.centre, 0);
 }
 
 /**

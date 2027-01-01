@@ -849,3 +849,32 @@ skips `shopfront`/`brickblock` — which reads exactly like a renderer regressio
 shims; the probe is deleted, so it is written down here.
 
 Suite: **404 across 25 files** (was 392/24), `tsc` clean, `vite build` 6.0 s.
+
+### Correction, same day: the map was in the file, not in the game
+
+Asked directly whether the map was *used*, I checked the real build path instead of the test rig — and it
+wasn't. **2 of 21 authored parcels stood.** The circuit in `core/track.ts` spans x −217..229, z −235..240;
+the film's block spans x −104..120, z −180..302. Same ground. Every parcel whose corners fell inside the
+racing corridor was dropped, which was the hero tower, R1, R2 and everything else on the avenue frontage.
+Every test above passed, because every test passed `clearance: () => 0`.
+
+That is the specific failure mode of testing a city against an idealized input: the assertion that
+protects the layout was measuring a world the game never builds.
+
+- Searched `MAP_OFFSET` on a 25 m grid against the **real** clearance function. `x 0, z -325` keeps all 21
+  parcels: avenue centreline 42 m from the nearest point of the circuit, 272 of ~410 passing track points
+  aligned to one of the block's street axes, hero tower 166 m off the line — visible down a straight, never
+  in it. x stays 0 so every easting still matches the reference build.
+- `inAuthored` / `inVoid` had their own copy of the offset (zero) while `authoredLots` applied `MAP_OFFSET`
+  separately: setting a non-zero offset would have moved the buildings and left their keep-out rectangle
+  behind, so the generator would fill the old position with boxes next to the real ones. One `mapToGame()`
+  is now the only place the shift is expressed.
+- New guard: **"survives the REAL circuit, not just an idealised keep-out"** — builds the city from
+  `buildTestTrack()` + `createWorldSurface()` and requires all 21 parcels, the three named assets and all
+  five authored screens. It is the only district test that does not invent its own terrain.
+
+Verified through the shipped pipeline (real track clearance, real GLBs, real `buildCityView`): at the film's
+own keyframe the hero tower, R1 and R2 stand on their map parcels wearing exported geometry, with
+`brickblock` ×5 and `shopfront` ×3 instanced around them from the probabilistic path.
+
+Suite: **406 across 25 files** (was 404).

@@ -17,13 +17,14 @@ import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   AUTHORED_RECT, CONTEXT_TINTS, FILM_BLOCKS, FILM_LOOKS, FILM_STEAM, FILM_STREETS, FILM_VOIDS,
-  authoredLots, contextHeightCap, inAuthored, inVoid,
+  avenueCentre, authoredLots, contextHeightCap, inAuthored, inVoid,
 } from '../src/core/districtMap.ts';
 import {
   AUTHORED_PLAN_MAX, AUTHORED_PLAN_MIN, planScaleFor, selectRealModels,
   type RealModelCandidate, type RealModelSpec,
 } from '../src/core/realModels.ts';
-import { buildCity } from '../src/core/world.ts';
+import { buildCity, ColliderWorld, createWorldSurface } from '../src/core/world.ts';
+import { buildTestTrack } from '../src/core/track.ts';
 
 const manifestPath = new URL('../assets/city/manifest.json', import.meta.url);
 const manifest = existsSync(manifestPath)
@@ -191,6 +192,41 @@ describe('the district in the generated city', () => {
     expect(has(corridor, 'HERO')).toBe(false);                   // its west face is inside the corridor
     expect(corridor.buildings.length).toBeLessThan(open.buildings.length);
     expect(corridor.buildings.length).toBeGreaterThan(0);
+  });
+
+  it('survives the REAL circuit, not just an idealised keep-out', () => {
+    // This is the test that was missing when the map first landed. Everything above builds a city with
+    // `clearance: () => 0`, which keeps all 21 parcels and proves nothing about the game: the actual
+    // circuit occupies the same ground as the film's block, and at the map's own coordinates the
+    // keep-out deleted 19 of 21 parcels including the hero tower. If an offset change ever puts a
+    // building on the racing line again, the game silently loses the district and this fails.
+    const track = buildTestTrack();
+    const surface = createWorldSurface(track, { buildings: [], colliders: new ColliderWorld() });
+    const city = buildCity({ clearance: surface.clearance, radius: 1750, cell: 78 });
+    const standing = new Set(
+      city.buildings.map((b) => (b.blockId ?? '').replace('film:', '').replace(':screen', '')),
+    );
+    const missing = FILM_BLOCKS.filter((b) => !standing.has(b.id));
+    expect(missing.map((b) => b.id), 'authored parcels the circuit ate').toEqual([]);
+    // ...and the three buildings the map names must still be wearing their exported geometry.
+    const named = new Map(city.buildings.filter((b) => b.asset).map((b) => [b.blockId, b.asset]));
+    expect(named.get('film:HERO')).toBe('tower');
+    expect(named.get('film:R1')).toBe('r1');
+    expect(named.get('film:R2')).toBe('brickblock');
+    expect(city.buildings.filter((b) => (b.blockId ?? '').endsWith(':screen')).length)
+      .toBe(FILM_BLOCKS.filter((b) => b.screen).length);
+  });
+
+  it('is close enough to the circuit to be driven past', () => {
+    const track = buildTestTrack();
+    const [ax, az] = avenueCentre();
+    let d = Infinity;
+    for (const p of track.pts) d = Math.min(d, Math.hypot(p.x - ax, p.z - (az + 60)));
+    expect(d).toBeLessThan(120);            // the avenue is on the skyline of a real corner
+    let hero = Infinity;
+    for (const p of track.pts) hero = Math.min(hero, Math.hypot(p.x - (-74.75), p.z - (-75.95 - 325)));
+    expect(hero).toBeGreaterThan(80);       // ...but the tower is not sitting in the road
+    expect(hero).toBeLessThan(300);
   });
 
   it('respects the keep-open rules the author wrote for the shot', () => {
